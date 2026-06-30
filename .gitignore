@@ -1,0 +1,18 @@
+﻿# Build outputs
+bin/
+obj/
+**/bin/
+**/obj/
+
+# Debug symbols
+*.pdb
+
+# User/local files
+.vs/
+*.user
+*.suo
+*.tmp
+
+# OS files
+.DS_Store
+Thumbs.db
