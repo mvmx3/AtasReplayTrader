@@ -10,7 +10,7 @@ ATAS 自定义指标，用于复盘交易记录。它可以在图表上标记模
 AtasReplayTrader.dll
 ```
 
-重启 ATAS，然后在自定义指标列表中添加 `Replay Trade Journal`。
+重启 ATAS，然后在自定义指标列表中添加 `AtasReplayTrader`。
 
 ## 源码
 

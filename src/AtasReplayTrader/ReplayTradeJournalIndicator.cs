@@ -20,7 +20,7 @@ using WinForms = System.Windows.Forms;
 
 namespace AtasReplayTrader;
 
-[DisplayName("Replay Trade Journal")]
+[DisplayName("AtasReplayTrader")]
 public class ReplayTradeJournalIndicator : Indicator
 {
     public enum TradeSide
@@ -1351,7 +1351,7 @@ public class ReplayTradeJournalIndicator : Indicator
         using var archive = ZipFile.Open(path, ZipArchiveMode.Create);
         AddZipEntry(archive, "[Content_Types].xml", BuildAtasContentTypesXml());
         AddZipEntry(archive, "_rels/.rels", "<?xml version=\"1.0\" encoding=\"UTF-8\"?><Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"><Relationship Id=\"rId1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument\" Target=\"xl/workbook.xml\"/></Relationships>");
-        AddZipEntry(archive, "docProps/app.xml", "<?xml version=\"1.0\" encoding=\"UTF-8\"?><Properties xmlns=\"http://schemas.openxmlformats.org/officeDocument/2006/extended-properties\"><Application>ATAS Replay Trade Journal</Application></Properties>");
+        AddZipEntry(archive, "docProps/app.xml", "<?xml version=\"1.0\" encoding=\"UTF-8\"?><Properties xmlns=\"http://schemas.openxmlformats.org/officeDocument/2006/extended-properties\"><Application>AtasReplayTrader</Application></Properties>");
         AddZipEntry(archive, "xl/workbook.xml", BuildAtasWorkbookXml());
         AddZipEntry(archive, "xl/_rels/workbook.xml.rels", BuildAtasWorkbookRelsXml());
         AddZipEntry(archive, "xl/styles.xml", BuildAtasStylesXml());
@@ -2751,7 +2751,7 @@ public class ReplayTradeJournalIndicator : Indicator
     private string BuildApiProbeReport()
     {
         var sb = new StringBuilder();
-        sb.AppendLine("ATAS Replay Trade Journal API probe");
+        sb.AppendLine("AtasReplayTrader API probe");
         sb.AppendLine($"Created: {DateTime.Now:O}");
         sb.AppendLine($"Instrument: {InstrumentKey()}");
         sb.AppendLine($"TimeFrame: {CurrentTimeFrame()}");
