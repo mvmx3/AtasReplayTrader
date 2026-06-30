@@ -10,6 +10,7 @@
   - `Limit W`：手动指定限价入场价，然后指定止损价
   - `Mid E`：使用信号 K 线中点作为限价入场价，然后指定止损价
 - 每笔交易使用固定盈亏比
+- 可切换 `Fixed RR` / `Manual TP`：固定盈亏比自动计算止盈，或手动点击结构止盈价
 - 通过 `Batch RR` 和 `Apply RR` 批量重算盈亏比
 - 可配置鼠标侧键动作
 - 每笔交易可添加备注，备注会显示在图表上，并随 CSV 导出/导入保留
@@ -27,6 +28,7 @@
 - `Alt + Q`：模式设为 `Market`
 - `Alt + W`：模式设为 `Limit`
 - `Alt + E`：模式设为 `Midpoint`
+- `Alt + T`：切换 `Fixed RR` / `Manual TP`
 - `Delete`：删除选中的复盘交易
 - `Esc`：取消待处理入场或选择
 
@@ -62,6 +64,26 @@
 7. 使用配置为价格动作的鼠标侧键放置复盘价格。
 
 添加备注时，先在图表上选中一笔复盘交易，点击 `Note`，编辑 `Note 1/2/3`，然后保存。非空备注会显示在交易标签下方。
+
+### 止盈模式
+
+`Fixed RR` 是默认模式，按当前 `RR` 自动计算止盈价。
+
+`Manual TP` 用于结构止盈。创建交易时先按当前入场模式点击入场/止损，随后再点击一次止盈价。指标会根据入场价、止损价、止盈价反算该笔交易的实际盈亏比。
+
+`Apply RR` 只会批量更新 `Fixed RR` 交易，不会覆盖 `Manual TP` 交易的手动止盈价。
+
+做多时必须满足：
+
+```text
+止损价 < 入场价 < 止盈价
+```
+
+做空时必须满足：
+
+```text
+止盈价 < 入场价 < 止损价
+```
 
 ### 市价模式
 
@@ -103,13 +125,14 @@
 
 ## 批量盈亏比
 
-使用 `Batch RR` 和 `Apply RR` 可以对当前品种的全部复盘交易测试新的盈亏比。
+使用 `Batch RR` 和 `Apply RR` 可以对当前品种的 `Fixed RR` 复盘交易测试新的盈亏比。
 
 `Apply RR` 会：
 
 - 直接更新每笔交易当前的 `RewardRiskRatio`
 - 重新计算每笔交易的目标价
 - 重新运行复盘评估
+- 跳过 `Manual TP` 交易，不覆盖手动止盈价
 - 不改变现有导出流程
 
 ## 导出
@@ -127,7 +150,7 @@ backtest-trades-yyyyMMdd-HHmmss.csv
 CSV 会保留分析表结构直到 `remarks3`，然后追加恢复列：
 
 ```csv
-replayTradeId,replayInstrument,replayTimeFrame,replaySide,replayMode,replayResult,replaySignalTime,replayEntryTime,replayExitTime,replayEntryPrice,replayStopPrice,replayTargetPrice,replayExitPrice,replayRiskPoints,replayRewardRiskRatio,replayLots,replayPointValue,replayRMultiple,replayMaxFavorablePoints,replayMaxAdversePoints,replayMaxFavorableMoney,replayMaxAdverseMoney,replayTimeZone,replayCreatedAt,replayNote1,replayNote2,replayNote3
+replayTradeId,replayInstrument,replayTimeFrame,replaySide,replayMode,replayResult,replaySignalTime,replayEntryTime,replayExitTime,replayEntryPrice,replayStopPrice,replayTargetPrice,replayExitPrice,replayRiskPoints,replayRewardRiskRatio,replayTargetMode,replayLots,replayPointValue,replayRMultiple,replayMaxFavorablePoints,replayMaxAdversePoints,replayMaxFavorableMoney,replayMaxAdverseMoney,replayTimeZone,replayCreatedAt,replayNote1,replayNote2,replayNote3
 ```
 
 备注会写入原始的备注列，也会写入追加的 `replayNote1/replayNote2/replayNote3` 列。这些恢复列用于之后重建本指标的复盘交易，不会尝试恢复 ATAS 原生画线或其他指标的线条。

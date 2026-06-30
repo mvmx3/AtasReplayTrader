@@ -36,6 +36,12 @@ public class ReplayTradeJournalIndicator : Indicator
         Midpoint
     }
 
+    public enum TargetMode
+    {
+        FixedRewardRisk,
+        ManualTarget
+    }
+
     public enum MouseShortcutAction
     {
         None,
@@ -77,6 +83,7 @@ public class ReplayTradeJournalIndicator : Indicator
         public decimal MaxAdverseMoney { get; set; }
         public decimal RiskPoints { get; set; }
         public decimal RewardRiskRatio { get; set; }
+        public TargetMode TargetMode { get; set; }
         public string TimeZone { get; set; } = "UTC+8";
         public DateTime CreatedAt { get; set; }
         public string Note1 { get; set; } = string.Empty;
@@ -94,6 +101,17 @@ public class ReplayTradeJournalIndicator : Indicator
         public int SignalBar { get; init; }
         public DateTime SignalTime { get; init; }
         public decimal EntryPrice { get; init; }
+    }
+
+    private sealed class PendingManualTarget
+    {
+        public int SignalBar { get; init; }
+        public DateTime SignalTime { get; init; }
+        public EntryMode Mode { get; init; }
+        public TradeSide Side { get; init; }
+        public decimal EntryPrice { get; init; }
+        public decimal StopPrice { get; init; }
+        public decimal RiskPoints { get; init; }
     }
 
     private sealed class CandleSnapshot
@@ -159,6 +177,7 @@ public class ReplayTradeJournalIndicator : Indicator
     private readonly List<(DateTime Time, int Bar)> _barsByTime = new();
     private string? _selectedTradeId;
     private PendingLimit? _pendingLimit;
+    private PendingManualTarget? _pendingManualTarget;
     private int _lastCalculatedBar = -1;
     private string _lastMessage = "XButton1 price, XButton2 side, Alt+Q/W/E mode";
 
@@ -167,6 +186,9 @@ public class ReplayTradeJournalIndicator : Indicator
 
     [DisplayName("Entry mode")]
     public EntryMode Mode { get; set; } = EntryMode.Market;
+
+    [DisplayName("Target mode")]
+    public TargetMode TargetPriceMode { get; set; } = TargetMode.FixedRewardRisk;
 
     [DisplayName("Auto side from entry stop")]
     public bool AutoSideFromEntryStop { get; set; } = true;
@@ -263,6 +285,7 @@ public class ReplayTradeJournalIndicator : Indicator
         _barsByTime.Clear();
         _selectedTradeId = null;
         _pendingLimit = null;
+        _pendingManualTarget = null;
     }
 
     public override bool ProcessKeyDown(System.Windows.Input.KeyEventArgs e)
@@ -308,6 +331,13 @@ public class ReplayTradeJournalIndicator : Indicator
                 return true;
             }
 
+            if (key == Key.T)
+            {
+                ToggleTargetMode();
+                e.Handled = true;
+                return true;
+            }
+
         }
 
         if (key == Key.Delete)
@@ -324,6 +354,7 @@ public class ReplayTradeJournalIndicator : Indicator
         if (key == Key.Escape)
         {
             _pendingLimit = null;
+            _pendingManualTarget = null;
             _selectedTradeId = null;
             _lastMessage = "Cancelled";
             e.Handled = true;
@@ -380,6 +411,7 @@ public class ReplayTradeJournalIndicator : Indicator
             DrawTrade(context, area, chartHigh, chartLow, trade);
 
         DrawPendingLimit(context, area, chartHigh, chartLow);
+        DrawPendingManualTarget(context, area, chartHigh, chartLow);
         DrawToolbar(context, area, trades.Count);
     }
 
@@ -403,6 +435,12 @@ public class ReplayTradeJournalIndicator : Indicator
                 break;
             case "mode-midpoint":
                 SetEntryMode(EntryMode.Midpoint);
+                break;
+            case "target-fixed-rr":
+                SetTargetMode(TargetMode.FixedRewardRisk);
+                break;
+            case "target-manual":
+                SetTargetMode(TargetMode.ManualTarget);
                 break;
             case "rr-down":
                 RewardRiskRatio = Math.Max(0.1m, RewardRiskRatio - 0.1m);
@@ -468,7 +506,23 @@ public class ReplayTradeJournalIndicator : Indicator
     {
         Mode = mode;
         _pendingLimit = null;
+        _pendingManualTarget = null;
         _lastMessage = $"Mode: {Mode}";
+    }
+
+    private void ToggleTargetMode()
+    {
+        SetTargetMode(TargetPriceMode == TargetMode.FixedRewardRisk
+            ? TargetMode.ManualTarget
+            : TargetMode.FixedRewardRisk);
+    }
+
+    private void SetTargetMode(TargetMode mode)
+    {
+        TargetPriceMode = mode;
+        _pendingLimit = null;
+        _pendingManualTarget = null;
+        _lastMessage = $"Target: {TargetModeLabel(TargetPriceMode)}";
     }
 
     private void HandleMouseShortcut(MouseShortcutAction action, int y)
@@ -505,6 +559,14 @@ public class ReplayTradeJournalIndicator : Indicator
         }
 
         var price = RoundToTick(YToPrice(y, container.High, container.Low, container.Region));
+
+        if (_pendingManualTarget is not null)
+        {
+            if (CreateManualTargetTrade(_pendingManualTarget, price))
+                _pendingManualTarget = null;
+
+            return;
+        }
 
         if (Mode == EntryMode.Market)
         {
@@ -568,6 +630,60 @@ public class ReplayTradeJournalIndicator : Indicator
         if (!TryBuildPrices(side, entryPrice, stopPrice, out var targetPrice, out var riskPoints))
             return;
 
+        if (TargetPriceMode == TargetMode.ManualTarget)
+        {
+            _pendingManualTarget = new PendingManualTarget
+            {
+                SignalBar = signalBar,
+                SignalTime = signalTime,
+                Mode = mode,
+                Side = side,
+                EntryPrice = entryPrice,
+                StopPrice = stopPrice,
+                RiskPoints = riskPoints
+            };
+            _lastMessage = $"{side} {mode} entry {FormatPrice(entryPrice)} stop {FormatPrice(stopPrice)}. Click target.";
+            return;
+        }
+
+        CreateTradeWithTarget(signalBar, signalTime, mode, side, entryPrice, stopPrice, targetPrice, riskPoints, RewardRiskRatio, TargetMode.FixedRewardRisk, scanStartBar);
+    }
+
+    private bool CreateManualTargetTrade(PendingManualTarget pending, decimal targetPrice)
+    {
+        targetPrice = RoundToTick(targetPrice);
+        if (!TryBuildManualTarget(pending.Side, pending.EntryPrice, pending.StopPrice, targetPrice, out var rewardRiskRatio))
+            return false;
+
+        CreateTradeWithTarget(
+            pending.SignalBar,
+            pending.SignalTime,
+            pending.Mode,
+            pending.Side,
+            pending.EntryPrice,
+            pending.StopPrice,
+            targetPrice,
+            pending.RiskPoints,
+            rewardRiskRatio,
+            TargetMode.ManualTarget,
+            pending.SignalBar + 1);
+
+        return true;
+    }
+
+    private void CreateTradeWithTarget(
+        int signalBar,
+        DateTime signalTime,
+        EntryMode mode,
+        TradeSide side,
+        decimal entryPrice,
+        decimal stopPrice,
+        decimal targetPrice,
+        decimal riskPoints,
+        decimal rewardRiskRatio,
+        TargetMode targetMode,
+        int scanStartBar)
+    {
         Side = side;
         var trade = new ReplayTrade
         {
@@ -585,7 +701,8 @@ public class ReplayTradeJournalIndicator : Indicator
             Lots = Lots,
             PointValue = PointValue,
             RiskPoints = riskPoints,
-            RewardRiskRatio = RewardRiskRatio,
+            RewardRiskRatio = rewardRiskRatio,
+            TargetMode = targetMode,
             TimeZone = string.IsNullOrWhiteSpace(TimeZoneLabel) ? "UTC+8" : TimeZoneLabel.Trim(),
             CreatedAt = DateTime.Now
         };
@@ -634,6 +751,55 @@ public class ReplayTradeJournalIndicator : Indicator
             : entryPrice - riskPoints * RewardRiskRatio;
 
         targetPrice = RoundToTick(targetPrice);
+        return true;
+    }
+
+    private bool TryBuildManualTarget(TradeSide side, decimal entryPrice, decimal stopPrice, decimal targetPrice, out decimal rewardRiskRatio)
+    {
+        rewardRiskRatio = 0;
+        var riskPoints = Math.Abs(entryPrice - stopPrice);
+        if (riskPoints <= 0)
+        {
+            _lastMessage = "Stop must differ from entry";
+            return false;
+        }
+
+        if (side == TradeSide.Long)
+        {
+            if (stopPrice >= entryPrice)
+            {
+                _lastMessage = "Long stop must be below entry";
+                return false;
+            }
+
+            if (targetPrice <= entryPrice)
+            {
+                _lastMessage = "Long target must be above entry";
+                return false;
+            }
+        }
+        else
+        {
+            if (stopPrice <= entryPrice)
+            {
+                _lastMessage = "Short stop must be above entry";
+                return false;
+            }
+
+            if (targetPrice >= entryPrice)
+            {
+                _lastMessage = "Short target must be below entry";
+                return false;
+            }
+        }
+
+        rewardRiskRatio = RoundDisplay(Math.Abs(targetPrice - entryPrice) / riskPoints);
+        if (rewardRiskRatio <= 0)
+        {
+            _lastMessage = "Target must differ from entry";
+            return false;
+        }
+
         return true;
     }
 
@@ -842,7 +1008,7 @@ public class ReplayTradeJournalIndicator : Indicator
             return;
 
         var font = new RenderFont("Segoe UI", 10);
-        var label = $"{SideLabel(trade.Side)} {ModeLabel(trade.Mode)} {ResultLabel(trade.Result)} {trade.RMultiple:0.##}R";
+        var label = $"{SideLabel(trade.Side)} {ModeLabel(trade.Mode)} {TargetModeLabel(trade.TargetMode)} {ResultLabel(trade.Result)} {trade.RMultiple:0.##}R";
         var labelY = Math.Min(entryY, targetY) - 18;
         context.DrawString(label, font, selected ? SelectedColor : Color.WhiteSmoke, x1 + 4, labelY);
         var note = FormatDisplayNote(trade);
@@ -871,10 +1037,34 @@ public class ReplayTradeJournalIndicator : Indicator
         context.DrawString("Limit entry - click stop", font, color, x1 + 6, y - 18);
     }
 
+    private void DrawPendingManualTarget(RenderContext context, Rectangle area, decimal chartHigh, decimal chartLow)
+    {
+        if (_pendingManualTarget is null)
+            return;
+
+        var visibleHigh = Math.Max(chartHigh, chartLow);
+        var visibleLow = Math.Min(chartHigh, chartLow);
+        var topPrice = Math.Max(_pendingManualTarget.EntryPrice, _pendingManualTarget.StopPrice);
+        var bottomPrice = Math.Min(_pendingManualTarget.EntryPrice, _pendingManualTarget.StopPrice);
+        if (topPrice < visibleLow || bottomPrice > visibleHigh)
+            return;
+
+        var x1 = Math.Max(area.Left, GetXByBarSafe(_pendingManualTarget.SignalBar));
+        var entryY = PriceToY(_pendingManualTarget.EntryPrice, visibleHigh, visibleLow, area);
+        var stopY = PriceToY(_pendingManualTarget.StopPrice, visibleHigh, visibleLow, area);
+        var font = new RenderFont("Segoe UI", 10);
+        var entryColor = Color.FromArgb(240, 240, 240, 240);
+        var stopColor = Color.FromArgb(235, 220, 65, 75);
+        var targetColor = Color.FromArgb(235, 45, 170, 90);
+        context.DrawLine(new RenderPen(entryColor, 1), x1, entryY, area.Right, entryY);
+        context.DrawLine(new RenderPen(stopColor, 1), x1, stopY, area.Right, stopY);
+        context.DrawString("Click target", font, targetColor, x1 + 6, Math.Min(entryY, stopY) - 18);
+    }
+
     private void DrawToolbar(RenderContext context, Rectangle area, int tradeCount)
     {
         var font = new RenderFont("Segoe UI", 10);
-        const int toolbarWidth = 1160;
+        const int toolbarWidth = 1320;
         var x = Math.Max(area.Left + 8, area.Left + (area.Width - toolbarWidth) / 2);
         var y = area.Top + 8 + 2 * (28 + 4);
         const int height = 28;
@@ -889,6 +1079,10 @@ public class ReplayTradeJournalIndicator : Indicator
         x = DrawButton(context, font, "mode-limit", "Limit W", x, y, 82, height, Mode == EntryMode.Limit);
         x += gap;
         x = DrawButton(context, font, "mode-midpoint", "Mid E", x, y, 72, height, Mode == EntryMode.Midpoint);
+        x += gap + 6;
+        x = DrawButton(context, font, "target-fixed-rr", "Fixed RR", x, y, 82, height, TargetPriceMode == TargetMode.FixedRewardRisk);
+        x += gap;
+        x = DrawButton(context, font, "target-manual", "Manual TP", x, y, 92, height, TargetPriceMode == TargetMode.ManualTarget);
         x += gap + 6;
         x = DrawPanel(context, font, $"RR {RewardRiskRatio:0.##}", x, y, 72, height);
         x += gap;
@@ -1034,6 +1228,9 @@ public class ReplayTradeJournalIndicator : Indicator
                 if (trade.Instrument != instrument || trade.TimeFrame != timeFrame)
                     continue;
 
+                if (trade.TargetMode == TargetMode.ManualTarget)
+                    continue;
+
                 ApplyRewardRiskRatio(trade, batchRr);
                 EvaluateTrade(trade, ResolveBar(trade.SignalTime) + 1);
                 updated++;
@@ -1050,6 +1247,7 @@ public class ReplayTradeJournalIndicator : Indicator
         var riskPoints = Math.Abs(trade.EntryPrice - trade.StopPrice);
         trade.RiskPoints = riskPoints;
         trade.RewardRiskRatio = rewardRiskRatio;
+        trade.TargetMode = TargetMode.FixedRewardRisk;
         trade.TargetPrice = trade.Side == TradeSide.Long
             ? trade.EntryPrice + riskPoints * rewardRiskRatio
             : trade.EntryPrice - riskPoints * rewardRiskRatio;
@@ -1236,6 +1434,7 @@ public class ReplayTradeJournalIndicator : Indicator
         }
 
         _pendingLimit = null;
+        _pendingManualTarget = null;
         _selectedTradeId = null;
         _lastMessage = "Cleared instrument trades";
     }
@@ -1761,6 +1960,7 @@ public class ReplayTradeJournalIndicator : Indicator
             }
 
             _pendingLimit = null;
+            _pendingManualTarget = null;
             _selectedTradeId = null;
             _lastMessage = backupPath is null
                 ? $"Imported {importedTrades.Count} trades"
@@ -1889,6 +2089,7 @@ public class ReplayTradeJournalIndicator : Indicator
                 ExitPrice = ParseOptionalDecimal(Field(row, headerByName, "replayExitPrice"), "replayExitPrice", rowIndex),
                 RiskPoints = ParseDecimal(Field(row, headerByName, "replayRiskPoints"), "replayRiskPoints", rowIndex),
                 RewardRiskRatio = ParseDecimal(Field(row, headerByName, "replayRewardRiskRatio"), "replayRewardRiskRatio", rowIndex),
+                TargetMode = ParseOptionalEnum(Field(row, headerByName, "replayTargetMode"), TargetMode.FixedRewardRisk),
                 Lots = ParseInt(Field(row, headerByName, "replayLots"), "replayLots", rowIndex),
                 PointValue = ParseDecimal(Field(row, headerByName, "replayPointValue"), "replayPointValue", rowIndex),
                 RMultiple = ParseDecimal(Field(row, headerByName, "replayRMultiple"), "replayRMultiple", rowIndex),
@@ -2011,6 +2212,14 @@ public class ReplayTradeJournalIndicator : Indicator
             return parsed;
 
         throw new InvalidOperationException($"invalid {column} at row {rowIndex + 1}: {value}");
+    }
+
+    private static T ParseOptionalEnum<T>(string value, T fallback)
+        where T : struct
+    {
+        return Enum.TryParse<T>(value.Trim(), ignoreCase: true, out var parsed)
+            ? parsed
+            : fallback;
     }
 
     private static DateTime ParseReplayDateTime(string value, string column, int rowIndex)
@@ -2239,7 +2448,7 @@ public class ReplayTradeJournalIndicator : Indicator
 
         var chart = Rectangle.FromLTRB(74, 54, width - 112, height - 72);
         graphics.DrawRectangle(borderPen, chart);
-        graphics.DrawString($"{trade.Instrument} {trade.TimeFrame} {trade.Side} {trade.Mode} {ResultLabel(trade.Result)} {trade.RMultiple:0.##}R", titleFont, titleBrush, chart.Left, 18);
+        graphics.DrawString($"{trade.Instrument} {trade.TimeFrame} {trade.Side} {trade.Mode} {TargetModeLabel(trade.TargetMode)} {ResultLabel(trade.Result)} {trade.RMultiple:0.##}R", titleFont, titleBrush, chart.Left, 18);
         graphics.DrawString(isDetail ? "detail" : "overview", textFont, mutedBrush, chart.Right - 76, 22);
         graphics.DrawString(message, textFont, mutedBrush, chart.Left + 20, chart.Top + 28);
         graphics.DrawString($"Signal time: {trade.SignalTime:yyyy-MM-dd HH:mm:ss}", textFont, mutedBrush, chart.Left + 20, chart.Top + 56);
@@ -2371,7 +2580,7 @@ public class ReplayTradeJournalIndicator : Indicator
         using var smallFont = new Font("Segoe UI", 9, FontStyle.Regular);
         using var titleBrush = new SolidBrush(Color.FromArgb(238, 244, 246, 248));
         using var mutedBrush = new SolidBrush(Color.FromArgb(180, 210, 216, 224));
-        var title = $"{trade.Instrument} {trade.TimeFrame} {trade.Side} {trade.Mode} {ResultLabel(trade.Result)} {trade.RMultiple:0.##}R";
+        var title = $"{trade.Instrument} {trade.TimeFrame} {trade.Side} {trade.Mode} {TargetModeLabel(trade.TargetMode)} {ResultLabel(trade.Result)} {trade.RMultiple:0.##}R";
         graphics.DrawString(title, titleFont, titleBrush, chart.Left, 18);
         graphics.DrawString(label ?? (isDetail ? "detail" : "overview"), smallFont, mutedBrush, chart.Right - 90, 22);
     }
@@ -3373,6 +3582,7 @@ public class ReplayTradeJournalIndicator : Indicator
             "replayExitPrice",
             "replayRiskPoints",
             "replayRewardRiskRatio",
+            "replayTargetMode",
             "replayLots",
             "replayPointValue",
             "replayRMultiple",
@@ -3433,6 +3643,7 @@ public class ReplayTradeJournalIndicator : Indicator
             trade.ExitPrice?.ToString("0.########", CultureInfo.InvariantCulture) ?? string.Empty,
             trade.RiskPoints.ToString("0.########", CultureInfo.InvariantCulture),
             trade.RewardRiskRatio.ToString("0.########", CultureInfo.InvariantCulture),
+            trade.TargetMode.ToString(),
             trade.Lots.ToString(CultureInfo.InvariantCulture),
             trade.PointValue.ToString("0.########", CultureInfo.InvariantCulture),
             trade.RMultiple.ToString("0.########", CultureInfo.InvariantCulture),
@@ -3853,6 +4064,12 @@ public class ReplayTradeJournalIndicator : Indicator
         EntryMode.Market => "\u5e02\u4ef7",
         EntryMode.Midpoint => "\u4e2d\u70b9",
         _ => "\u6302\u5355"
+    };
+
+    private static string TargetModeLabel(TargetMode mode) => mode switch
+    {
+        TargetMode.ManualTarget => "TP",
+        _ => "RR"
     };
 
     private static string MouseActionLabel(MouseShortcutAction action) => action switch
