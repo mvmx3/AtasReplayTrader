@@ -1,31 +1,27 @@
-﻿# AtasReplayTrader
+# AtasReplayTrader
 
-ATAS custom indicator for replay trade journaling. It lets you mark hypothetical replay trades on the chart, draw risk/reward zones, add notes, export CSV records, restore trades from CSV, and export an ATAS-style statistics workbook.
+ATAS 自定义指标，用于复盘交易记录。它可以在图表上标记模拟复盘交易，绘制风险/收益区间，添加备注，导出 CSV 记录，从 CSV 恢复交易，并导出接近 ATAS 统计格式的工作簿。
 
-## Install
+## 安装
 
-Download the latest DLL from the [Releases page](https://github.com/mvmx3/AtasReplayTrader/releases/latest), then copy it into your ATAS indicators folder.
+从 [Releases 页面](https://github.com/mvmx3/AtasReplayTrader/releases/latest) 下载最新的 DLL，然后复制到你的 ATAS 指标目录。
 
 ```text
 AtasReplayTrader.dll
 ```
 
-Restart ATAS, then add `Replay Trade Journal` from the custom indicators list.
+重启 ATAS，然后在自定义指标列表中添加 `Replay Trade Journal`。
 
-## Source
+## 源码
 
-The source project is in:
+源码项目位于：
 
 ```text
 src\AtasReplayTrader
 ```
 
-## Build
+## 构建
 
 ```powershell
 dotnet build .\src\AtasReplayTrader\AtasReplayTrader.csproj -c Release
 ```
-
-## Notes
-
-Only this plugin is included in this public package. Other local ATAS plugins are intentionally excluded.

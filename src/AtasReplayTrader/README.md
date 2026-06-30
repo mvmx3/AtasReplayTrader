@@ -1,188 +1,188 @@
-# ATAS Replay Trade Journal
+# ATAS 复盘交易日志
 
-`Replay Trade Journal` is an ATAS custom indicator for replay journaling. It records hypothetical replay trades, draws F5/F6-style risk and reward zones, recalculates results when settings change, and exports CSV files for review or later restore.
+`Replay Trade Journal` 是一个 ATAS 自定义指标，用于复盘交易记录。它会记录模拟复盘交易，绘制类似 F5/F6 的风险和收益区间，在设置变化时重新计算结果，并导出 CSV 文件以便复盘或后续恢复。
 
-## Core Features
+## 核心功能
 
-- Direction modes: `Long` and `Short`
-- Entry modes:
-  - `Mkt Q`: market-style replay entry near the signal candle close
-  - `Limit W`: manual limit entry, then stop price
-  - `Mid E`: limit entry at the signal candle midpoint, then stop price
-- Fixed reward-risk ratio per trade
-- Batch reward-risk re-analysis with `Batch RR` and `Apply RR`
-- Configurable mouse side button actions
-- Per-trade notes shown on the chart and preserved by CSV export/import
-- `Delete` removes the selected replay trade
-- `Esc` cancels the current pending action and selection
-- CSV export that preserves the analysis columns through `remarks3`
-- ATAS-style XLSX export for completed replay trades
-- Restore columns appended after `remarks3` for future replay-trade import
-- CSV import for restoring replay trades on the matching chart
+- 方向模式：`Long` 和 `Short`
+- 入场模式：
+  - `Mkt Q`：接近信号 K 线收盘价的市价式复盘入场
+  - `Limit W`：手动指定限价入场价，然后指定止损价
+  - `Mid E`：使用信号 K 线中点作为限价入场价，然后指定止损价
+- 每笔交易使用固定盈亏比
+- 通过 `Batch RR` 和 `Apply RR` 批量重算盈亏比
+- 可配置鼠标侧键动作
+- 每笔交易可添加备注，备注会显示在图表上，并随 CSV 导出/导入保留
+- `Delete` 删除选中的复盘交易
+- `Esc` 取消当前待处理操作和选择
+- CSV 导出会保留分析列直到 `remarks3`
+- 可导出接近 ATAS 统计格式的 XLSX 工作簿
+- 在 `remarks3` 后追加恢复列，便于后续导入复盘交易
+- 可从匹配当前图表的 CSV 恢复复盘交易
 
-## Shortcuts
+## 快捷键
 
-- `Alt + A`: set direction to `Long`
-- `Alt + S`: set direction to `Short`
-- `Alt + Q`: set mode to `Market`
-- `Alt + W`: set mode to `Limit`
-- `Alt + E`: set mode to `Midpoint`
-- `Delete`: delete selected replay trade
-- `Esc`: cancel pending entry/selection
+- `Alt + A`：方向设为 `Long`
+- `Alt + S`：方向设为 `Short`
+- `Alt + Q`：模式设为 `Market`
+- `Alt + W`：模式设为 `Limit`
+- `Alt + E`：模式设为 `Midpoint`
+- `Delete`：删除选中的复盘交易
+- `Esc`：取消待处理入场或选择
 
-Mouse side buttons are configurable in indicator parameters:
+鼠标侧键可以在指标参数中配置：
 
 - `XButton1 action`
 - `XButton2 action`
 
-Available actions:
+可选动作：
 
-- `PriceAction`: use the clicked price for the current workflow
-- `ToggleSide`: toggle `Long` / `Short`
-- `None`: disable the side button
+- `PriceAction`：在当前流程中使用点击位置的价格
+- `ToggleSide`：切换 `Long` / `Short`
+- `None`：禁用该侧键
 
-Defaults:
+默认值：
 
 - `XButton1 action = PriceAction`
 - `XButton2 action = ToggleSide`
 
-## Workflow
+## 使用流程
 
-1. Add the indicator to an ATAS chart.
-2. Set stable options in the toolbar or parameters:
+1. 将指标添加到 ATAS 图表。
+2. 在工具栏或参数中设置稳定选项：
    - `RR`
    - `Batch RR`
    - `Lots`
    - `Offset`
    - `Export directory`
-3. Select direction with the UI or `Alt + A/S`.
-4. Select mode with the UI or `Alt + Q/W/E`.
-5. Review the chart normally. Left click is not used for creating replay trades.
-6. The signal candle is the rightmost visible candle on the chart.
-7. Use the configured price-action side button to place replay prices.
+3. 使用界面或 `Alt + A/S` 选择方向。
+4. 使用界面或 `Alt + Q/W/E` 选择模式。
+5. 正常查看图表。左键不会用于创建复盘交易。
+6. 图表最右侧可见 K 线会被作为信号 K 线。
+7. 使用配置为价格动作的鼠标侧键放置复盘价格。
 
-To add notes, select a replay trade on the chart, click `Note`, edit `Note 1/2/3`, and save. Non-empty notes are shown under the trade label.
+添加备注时，先在图表上选中一笔复盘交易，点击 `Note`，编辑 `Note 1/2/3`，然后保存。非空备注会显示在交易标签下方。
 
-### Market Mode
+### 市价模式
 
-In `Mkt Q` mode, click the stop-loss price.
+在 `Mkt Q` 模式中，点击止损价。
 
-Entry is calculated from the signal candle close:
+入场价根据信号 K 线收盘价计算：
 
-- Long: signal candle close + offset ticks
-- Short: signal candle close - offset ticks
+- Long：信号 K 线收盘价 + offset ticks
+- Short：信号 K 线收盘价 - offset ticks
 
-### Limit Mode
+### 限价模式
 
-In `Limit W` mode:
+在 `Limit W` 模式中：
 
-1. First price-action click: limit entry price
-2. Second price-action click: stop-loss price
+1. 第一次价格动作点击：限价入场价
+2. 第二次价格动作点击：止损价
 
-If the limit order is never filled, the result is `no_fill`.
+如果限价单始终没有成交，结果会记录为 `no_fill`。
 
-### Midpoint Mode
+### 中点模式
 
-In `Mid E` mode, click only the stop-loss price.
+在 `Mid E` 模式中，只需要点击止损价。
 
-Entry is automatically set to the signal candle midpoint:
+入场价会自动设为信号 K 线中点：
 
 ```text
 (high + low) / 2
 ```
 
-The midpoint entry is evaluated like a limit order.
+中点入场会按限价单逻辑评估。
 
-## Replay Result Rules
+## 复盘结果规则
 
-- Market mode is filled on the signal candle.
-- Limit and midpoint modes start looking for a fill from the candle after the signal candle.
-- If a limit/midpoint order is filled and the fill candle also hits the stop, the trade is recorded as a loss.
-- If stop and target are both touched in the same candle, the conservative result is used: stop-loss first.
-- Open trades are updated as new candles are calculated.
+- 市价模式会在信号 K 线上成交。
+- 限价和中点模式会从信号 K 线之后的下一根 K 线开始寻找成交。
+- 如果限价/中点订单成交，并且成交 K 线也触发止损，该笔交易记录为亏损。
+- 如果同一根 K 线同时触及止损和止盈，使用保守结果：先触发止损。
+- 未结束交易会随着新 K 线计算持续更新。
 
-## Batch RR
+## 批量盈亏比
 
-Use `Batch RR` and `Apply RR` to test a different reward-risk ratio on all replay trades for the current instrument.
+使用 `Batch RR` 和 `Apply RR` 可以对当前品种的全部复盘交易测试新的盈亏比。
 
-`Apply RR`:
+`Apply RR` 会：
 
-- directly updates each trade's current `RewardRiskRatio`
-- recalculates each target
-- reruns replay evaluation
-- does not change the existing export workflow
+- 直接更新每笔交易当前的 `RewardRiskRatio`
+- 重新计算每笔交易的目标价
+- 重新运行复盘评估
+- 不改变现有导出流程
 
-## Export
+## 导出
 
-Click `Export` to write:
+点击 `Export` 会写出：
 
-- `backtest-trades-yyyyMMdd-HHmmss.csv`
+```text
+backtest-trades-yyyyMMdd-HHmmss.csv
+```
 
-The export directory defaults to the desktop. Use `Browse` to select it with a system folder picker.
+导出目录默认是桌面。可以使用 `Browse` 打开系统文件夹选择器来选择目录。
 
-If `Export directory` is empty, files fall back to the default `ReplayTradeJournal` folder under the ATAS data path.
+如果 `Export directory` 为空，文件会回退保存到 ATAS 数据路径下默认的 `ReplayTradeJournal` 文件夹。
 
-CSV keeps the analysis-sheet shape through `remarks3`, then appends restore columns:
+CSV 会保留分析表结构直到 `remarks3`，然后追加恢复列：
 
 ```csv
 replayTradeId,replayInstrument,replayTimeFrame,replaySide,replayMode,replayResult,replaySignalTime,replayEntryTime,replayExitTime,replayEntryPrice,replayStopPrice,replayTargetPrice,replayExitPrice,replayRiskPoints,replayRewardRiskRatio,replayLots,replayPointValue,replayRMultiple,replayMaxFavorablePoints,replayMaxAdversePoints,replayMaxFavorableMoney,replayMaxAdverseMoney,replayTimeZone,replayCreatedAt,replayNote1,replayNote2,replayNote3
 ```
 
-Notes are written to the original `备注1/备注2/备注3` columns and to the appended `replayNote1/replayNote2/replayNote3` columns. These restore columns are intended for rebuilding this indicator's replay trades later. They do not try to restore ATAS native drawings or other indicators' lines.
+备注会写入原始的备注列，也会写入追加的 `replayNote1/replayNote2/replayNote3` 列。这些恢复列用于之后重建本指标的复盘交易，不会尝试恢复 ATAS 原生画线或其他指标的线条。
 
-Click `ATAS` to write an ATAS-style workbook:
+点击 `ATAS` 会写出接近 ATAS 统计格式的工作簿：
 
 ```text
 ATAS_statistics_replay_yyyyMMdd_HHmmss.xlsx
 ```
 
-The workbook contains the same three Chinese-named sheets used by ATAS statistics exports: statistics, log, and executions. Only completed replay trades (`Win` / `Loss`) are exported. `Open` and `NoFill` trades are skipped because they do not have a complete entry/exit pair.
+工作簿包含 ATAS 统计导出中使用的三个中文工作表：统计、日志、执行。只会导出已完成的复盘交易（`Win` / `Loss`）。`Open` 和 `NoFill` 交易没有完整的入场/出场配对，因此会跳过。
 
-`ATAS export symbol` controls the symbol written to the workbook. Leave it empty to use the current chart instrument. Commission is exported as `0`.
+`ATAS export symbol` 控制写入工作簿的品种名称。留空时使用当前图表品种。手续费导出为 `0`。
 
-## Import
+## 导入
 
-Click `Import` to select a CSV file exported by this indicator.
+点击 `Import` 选择由本指标导出的 CSV 文件。
 
-Import is strict:
+导入规则较严格：
 
-- restore columns must exist
-- `replayInstrument` must match the current chart instrument
-- `replayTimeFrame` must match the current chart timeframe
-- mismatched files are not imported
+- 必须存在恢复列
+- `replayInstrument` 必须匹配当前图表品种
+- `replayTimeFrame` 必须匹配当前图表周期
+- 不匹配的文件不会导入
 
-If the current chart already has replay trades, the indicator first writes an automatic backup CSV:
+如果当前图表已有复盘交易，指标会先自动写出备份 CSV：
 
 ```text
 backtest-trades-before-import-yyyyMMdd-HHmmss.csv
 ```
 
-If the backup cannot be written, import stops and existing trades are left unchanged. To skip the automatic backup, manually `Clear` first, then use `Import`.
+如果备份无法写出，导入会停止，现有交易不会被修改。若想跳过自动备份，可以先手动 `Clear`，再使用 `Import`。
 
-## Storage
+## 存储
 
-Replay trades are persisted in:
+复盘交易会持久化保存在 ATAS 数据路径下：
 
 ```text
 ReplayTradeJournal\trades.json
 ```
 
-under the ATAS data path.
-
-## Build
+## 构建
 
 ```powershell
-dotnet build .\AtasReplayTradeJournal.csproj -c Release
+dotnet build .\AtasReplayTrader.csproj -c Release
 ```
 
-Build output:
+构建输出：
 
 ```text
-bin\Release\net8.0-windows\AtasReplayTradeJournal.dll
+bin\Release\net8.0-windows\AtasReplayTrader.dll
 ```
 
-Release copy used in this repository:
+发布用 DLL 当前保存在仓库根目录的本地 `release` 文件夹，并通过 GitHub Releases 发布：
 
 ```text
-release\AtasReplayTradeJournal\AtasReplayTradeJournal.dll
+release\AtasReplayTrader.dll
 ```
