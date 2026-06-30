@@ -7,6 +7,9 @@ obj/
 # Debug symbols
 *.pdb
 
+# Release assets are published through GitHub Releases
+release/*.dll
+
 # User/local files
 .vs/
 *.user

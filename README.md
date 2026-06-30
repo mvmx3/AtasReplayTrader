@@ -4,10 +4,10 @@ ATAS custom indicator for replay trade journaling. It lets you mark hypothetical
 
 ## Install
 
-Copy this file into your ATAS indicators folder:
+Download the latest DLL from the [Releases page](https://github.com/mvmx3/AtasReplayTrader/releases/latest), then copy it into your ATAS indicators folder.
 
 ```text
-release\AtasReplayTrader.dll
+AtasReplayTrader.dll
 ```
 
 Restart ATAS, then add `Replay Trade Journal` from the custom indicators list.
