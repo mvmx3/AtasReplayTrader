@@ -2,15 +2,10 @@ using System.ComponentModel;
 using System.ComponentModel.DataAnnotations;
 using System.Collections;
 using System.Drawing;
-using System.Drawing.Drawing2D;
-using System.Drawing.Imaging;
 using System.Globalization;
-using System.IO.Compression;
 using System.IO;
 using System.Reflection;
 using System.Text;
-using System.Text.Json;
-using System.Text.Json.Serialization;
 using System.Windows.Input;
 using ATAS.Indicators;
 using OFT.Rendering.Context;
@@ -23,77 +18,11 @@ namespace AtasReplayTrader;
 [DisplayName("AtasReplayTrader")]
 public class ReplayTradeJournalIndicator : Indicator
 {
-    public enum TradeSide
-    {
-        Long,
-        Short
-    }
-
-    public enum EntryMode
-    {
-        Market,
-        Limit,
-        Midpoint
-    }
-
-    public enum TargetMode
-    {
-        FixedRewardRisk,
-        ManualTarget
-    }
-
     public enum MouseShortcutAction
     {
         None,
         PriceAction,
         ToggleSide
-    }
-
-    public enum TradeResult
-    {
-        Open,
-        Win,
-        Loss,
-        NoFill
-    }
-
-    public sealed class ReplayTrade
-    {
-        public string Id { get; set; } = string.Empty;
-        public string Instrument { get; set; } = string.Empty;
-        public string TimeFrame { get; set; } = string.Empty;
-        public TradeSide Side { get; set; }
-        public EntryMode Mode { get; set; }
-        public TradeResult Result { get; set; }
-        public DateTime SignalTime { get; set; }
-        public int SignalBar { get; set; }
-        public DateTime? EntryTime { get; set; }
-        public DateTime? ExitTime { get; set; }
-        public decimal EntryPrice { get; set; }
-        public decimal StopPrice { get; set; }
-        public decimal TargetPrice { get; set; }
-        public decimal? ExitPrice { get; set; }
-        public decimal RMultiple { get; set; }
-        public int Lots { get; set; }
-        public decimal PointValue { get; set; }
-        public decimal PnlMoney { get; set; }
-        public decimal MaxFavorablePoints { get; set; }
-        public decimal MaxAdversePoints { get; set; }
-        public decimal MaxFavorableMoney { get; set; }
-        public decimal MaxAdverseMoney { get; set; }
-        public decimal RiskPoints { get; set; }
-        public decimal RewardRiskRatio { get; set; }
-        public TargetMode TargetMode { get; set; }
-        public string TimeZone { get; set; } = "UTC+8";
-        public DateTime CreatedAt { get; set; }
-        public string Note1 { get; set; } = string.Empty;
-        public string Note2 { get; set; } = string.Empty;
-        public string Note3 { get; set; } = string.Empty;
-    }
-
-    public sealed class StoreState
-    {
-        public List<ReplayTrade> Trades { get; set; } = new();
     }
 
     private sealed class PendingLimit
@@ -114,62 +43,8 @@ public class ReplayTradeJournalIndicator : Indicator
         public decimal RiskPoints { get; init; }
     }
 
-    private sealed class CandleSnapshot
-    {
-        public int Bar { get; init; }
-        public DateTime Time { get; init; }
-        public decimal Open { get; init; }
-        public decimal High { get; init; }
-        public decimal Low { get; init; }
-        public decimal Close { get; init; }
-        public List<PriceLevelSnapshot> PriceLevels { get; } = new();
-    }
-
-    private sealed class PriceLevelSnapshot
-    {
-        public decimal Price { get; init; }
-        public decimal Bid { get; init; }
-        public decimal Ask { get; init; }
-        public decimal Delta { get; init; }
-        public bool HasData { get; init; }
-    }
-
-    private sealed class DrawingChannelSnapshot
-    {
-        public decimal FirstPrice { get; init; }
-        public decimal SecondPrice { get; init; }
-        public decimal HighPrice => Math.Max(FirstPrice, SecondPrice);
-        public decimal LowPrice => Math.Min(FirstPrice, SecondPrice);
-        public Color LineColor { get; init; }
-        public Color BackgroundColor { get; init; }
-        public string? Annotation { get; init; }
-    }
-
-    private sealed class BigTradeLineSnapshot
-    {
-        public string Id { get; set; } = string.Empty;
-        public string Instrument { get; set; } = string.Empty;
-        public string SourceTimeFrame { get; set; } = string.Empty;
-        public DateTime BarTime { get; set; }
-        public int SourceBar { get; set; }
-        public decimal Price { get; set; }
-        public decimal Volume { get; set; }
-        public string Mode { get; set; } = string.Empty;
-        public int ColorArgb { get; set; }
-        public bool Hidden { get; set; }
-    }
-
-    private sealed class BigTradeLinesStoreState
-    {
-        public List<BigTradeLineSnapshot> Lines { get; set; } = new();
-    }
-
     private static readonly object StoreSync = new();
-    private static readonly JsonSerializerOptions JsonOptions = new()
-    {
-        WriteIndented = true,
-        Converters = { new JsonStringEnumConverter() }
-    };
+    private const string UiFontFamily = "Microsoft YaHei UI";
 
     private readonly List<(string Id, Rectangle HitBox)> _tradeHitBoxes = new();
     private readonly List<(string Key, Rectangle HitBox)> _toolbarHitBoxes = new();
@@ -225,15 +100,12 @@ public class ReplayTradeJournalIndicator : Indicator
     [DisplayName("Export directory (or toolbar Browse)")]
     public string ExportDirectory { get; set; } = Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory);
 
+    [DisplayName("Export tag filter")]
+    public string ExportTagFilter { get; set; } = string.Empty;
+
     [DisplayName("ATAS export symbol")]
     public string AtasExportSymbol { get; set; } = string.Empty;
 
-    private const int OverviewBarsBefore = 45;
-    private const int OverviewBarsAfter = 18;
-    private const int DetailBarsBefore = 7;
-    private const int DetailBarsAfter = 4;
-    private const int ScreenshotWidth = 1280;
-    private const int ScreenshotHeight = 720;
 
     [DisplayName("Panel opacity")]
     [Range(0, 255)]
@@ -715,92 +587,30 @@ public class ReplayTradeJournalIndicator : Indicator
 
     private TradeSide ResolveTradeSide(EntryMode mode, decimal entryPrice, decimal stopPrice)
     {
-        if (!AutoSideFromEntryStop || mode == EntryMode.Market || entryPrice == stopPrice)
-            return Side;
-
-        return stopPrice < entryPrice
-            ? TradeSide.Long
-            : TradeSide.Short;
+        return TradePricing.ResolveTradeSide(AutoSideFromEntryStop, Side, mode, entryPrice, stopPrice);
     }
 
     private bool TryBuildPrices(TradeSide side, decimal entryPrice, decimal stopPrice, out decimal targetPrice, out decimal riskPoints)
     {
-        targetPrice = 0;
-        riskPoints = Math.Abs(entryPrice - stopPrice);
+        var result = TradePricing.BuildFixedRewardRisk(side, entryPrice, stopPrice, RewardRiskRatio, RoundToTick);
+        targetPrice = result.TargetPrice;
+        riskPoints = result.RiskPoints;
+        if (result.Success)
+            return true;
 
-        if (riskPoints <= 0)
-        {
-            _lastMessage = "Stop must differ from entry";
-            return false;
-        }
-
-        if (side == TradeSide.Long && stopPrice >= entryPrice)
-        {
-            _lastMessage = "Long stop must be below entry";
-            return false;
-        }
-
-        if (side == TradeSide.Short && stopPrice <= entryPrice)
-        {
-            _lastMessage = "Short stop must be above entry";
-            return false;
-        }
-
-        targetPrice = side == TradeSide.Long
-            ? entryPrice + riskPoints * RewardRiskRatio
-            : entryPrice - riskPoints * RewardRiskRatio;
-
-        targetPrice = RoundToTick(targetPrice);
-        return true;
+        _lastMessage = result.Error;
+        return false;
     }
 
     private bool TryBuildManualTarget(TradeSide side, decimal entryPrice, decimal stopPrice, decimal targetPrice, out decimal rewardRiskRatio)
     {
-        rewardRiskRatio = 0;
-        var riskPoints = Math.Abs(entryPrice - stopPrice);
-        if (riskPoints <= 0)
-        {
-            _lastMessage = "Stop must differ from entry";
-            return false;
-        }
+        var result = TradePricing.BuildManualTarget(side, entryPrice, stopPrice, targetPrice);
+        rewardRiskRatio = result.RewardRiskRatio;
+        if (result.Success)
+            return true;
 
-        if (side == TradeSide.Long)
-        {
-            if (stopPrice >= entryPrice)
-            {
-                _lastMessage = "Long stop must be below entry";
-                return false;
-            }
-
-            if (targetPrice <= entryPrice)
-            {
-                _lastMessage = "Long target must be above entry";
-                return false;
-            }
-        }
-        else
-        {
-            if (stopPrice <= entryPrice)
-            {
-                _lastMessage = "Short stop must be above entry";
-                return false;
-            }
-
-            if (targetPrice >= entryPrice)
-            {
-                _lastMessage = "Short target must be below entry";
-                return false;
-            }
-        }
-
-        rewardRiskRatio = RoundDisplay(Math.Abs(targetPrice - entryPrice) / riskPoints);
-        if (rewardRiskRatio <= 0)
-        {
-            _lastMessage = "Target must differ from entry";
-            return false;
-        }
-
-        return true;
+        _lastMessage = result.Error;
+        return false;
     }
 
     private void EvaluateTrade(ReplayTrade trade, int scanStartBar)
@@ -1007,13 +817,16 @@ public class ReplayTradeJournalIndicator : Indicator
         if (!ShowLabels)
             return;
 
-        var font = new RenderFont("Segoe UI", 10);
+        var font = new RenderFont(UiFontFamily, 10);
         var label = $"{SideLabel(trade.Side)} {ModeLabel(trade.Mode)} {TargetModeLabel(trade.TargetMode)} {ResultLabel(trade.Result)} {trade.RMultiple:0.##}R";
         var labelY = Math.Min(entryY, targetY) - 18;
         context.DrawString(label, font, selected ? SelectedColor : Color.WhiteSmoke, x1 + 4, labelY);
-        var note = FormatDisplayNote(trade);
-        if (!string.IsNullOrWhiteSpace(note))
-            context.DrawString(note, font, selected ? SelectedColor : Color.FromArgb(245, 255, 220, 120), x1 + 4, labelY + 16);
+        var displayLines = FormatDisplayLines(trade);
+        var displayColor = selected ? SelectedColor : Color.FromArgb(245, 255, 220, 120);
+        const int displayLineStartOffset = 22;
+        const int displayLineHeight = 19;
+        for (var i = 0; i < displayLines.Count; i++)
+            context.DrawString(displayLines[i], font, displayColor, x1 + 4, labelY + displayLineStartOffset + i * displayLineHeight);
         context.DrawString($"E {FormatPrice(trade.EntryPrice)}", font, Color.WhiteSmoke, x2 + 4, entryY - 8);
         context.DrawString($"TP {FormatPrice(trade.TargetPrice)}", font, Color.FromArgb(235, 45, 170, 90), x2 + 4, targetY - 8);
         context.DrawString($"SL {FormatPrice(trade.StopPrice)}", font, Color.FromArgb(235, 220, 65, 75), x2 + 4, stopY - 8);
@@ -1031,7 +844,7 @@ public class ReplayTradeJournalIndicator : Indicator
 
         var x1 = Math.Max(area.Left, GetXByBarSafe(_pendingLimit.SignalBar));
         var y = PriceToY(_pendingLimit.EntryPrice, visibleHigh, visibleLow, area);
-        var font = new RenderFont("Segoe UI", 10);
+        var font = new RenderFont(UiFontFamily, 10);
         var color = Color.FromArgb(240, 255, 205, 80);
         context.DrawLine(new RenderPen(color, 2), x1, y, area.Right, y);
         context.DrawString("Limit entry - click stop", font, color, x1 + 6, y - 18);
@@ -1052,7 +865,7 @@ public class ReplayTradeJournalIndicator : Indicator
         var x1 = Math.Max(area.Left, GetXByBarSafe(_pendingManualTarget.SignalBar));
         var entryY = PriceToY(_pendingManualTarget.EntryPrice, visibleHigh, visibleLow, area);
         var stopY = PriceToY(_pendingManualTarget.StopPrice, visibleHigh, visibleLow, area);
-        var font = new RenderFont("Segoe UI", 10);
+        var font = new RenderFont(UiFontFamily, 10);
         var entryColor = Color.FromArgb(240, 240, 240, 240);
         var stopColor = Color.FromArgb(235, 220, 65, 75);
         var targetColor = Color.FromArgb(235, 45, 170, 90);
@@ -1063,7 +876,7 @@ public class ReplayTradeJournalIndicator : Indicator
 
     private void DrawToolbar(RenderContext context, Rectangle area, int tradeCount)
     {
-        var font = new RenderFont("Segoe UI", 10);
+        var font = new RenderFont(UiFontFamily, 10);
         const int toolbarWidth = 1320;
         var x = Math.Max(area.Left + 8, area.Left + (area.Width - toolbarWidth) / 2);
         var y = area.Top + 8 + 2 * (28 + 4);
@@ -1275,7 +1088,7 @@ public class ReplayTradeJournalIndicator : Indicator
             return;
         }
 
-        if (!TryEditNotesDialog(selectedTrade, out var note1, out var note2, out var note3))
+        if (!TryEditNotesDialog(selectedTrade, out var tags, out var note1, out var note2, out var note3))
             return;
 
         lock (StoreSync)
@@ -1289,28 +1102,30 @@ public class ReplayTradeJournalIndicator : Indicator
                 return;
             }
 
+            trade.Tags = tags;
             trade.Note1 = note1;
             trade.Note2 = note2;
             trade.Note3 = note3;
             SaveStateNoLock(state);
         }
 
-        _lastMessage = "Trade notes updated";
+        _lastMessage = "Trade tags and notes updated";
     }
 
-    private static bool TryEditNotesDialog(ReplayTrade trade, out string note1, out string note2, out string note3)
+    private static bool TryEditNotesDialog(ReplayTrade trade, out List<string> tags, out string note1, out string note2, out string note3)
     {
+        tags = TradeTags.Normalize(trade.Tags);
         note1 = trade.Note1 ?? string.Empty;
         note2 = trade.Note2 ?? string.Empty;
         note3 = trade.Note3 ?? string.Empty;
 
         using var form = new WinForms.Form
         {
-            Text = "Replay Trade Notes",
+            Text = "Replay Trade Tags / Notes",
             TopMost = true,
             StartPosition = WinForms.FormStartPosition.CenterScreen,
             Width = 520,
-            Height = 300,
+            Height = 260,
             MinimizeBox = false,
             MaximizeBox = false,
             FormBorderStyle = WinForms.FormBorderStyle.FixedDialog
@@ -1320,15 +1135,16 @@ public class ReplayTradeJournalIndicator : Indicator
         {
             Dock = WinForms.DockStyle.Fill,
             ColumnCount = 2,
-            RowCount = 5,
+            RowCount = 6,
             Padding = new WinForms.Padding(12)
         };
-        layout.ColumnStyles.Add(new WinForms.ColumnStyle(WinForms.SizeType.Absolute, 72));
+        layout.ColumnStyles.Add(new WinForms.ColumnStyle(WinForms.SizeType.Absolute, 84));
         layout.ColumnStyles.Add(new WinForms.ColumnStyle(WinForms.SizeType.Percent, 100));
         layout.RowStyles.Add(new WinForms.RowStyle(WinForms.SizeType.AutoSize));
-        layout.RowStyles.Add(new WinForms.RowStyle(WinForms.SizeType.Percent, 33));
-        layout.RowStyles.Add(new WinForms.RowStyle(WinForms.SizeType.Percent, 33));
-        layout.RowStyles.Add(new WinForms.RowStyle(WinForms.SizeType.Percent, 34));
+        layout.RowStyles.Add(new WinForms.RowStyle(WinForms.SizeType.Absolute, 32));
+        layout.RowStyles.Add(new WinForms.RowStyle(WinForms.SizeType.Absolute, 32));
+        layout.RowStyles.Add(new WinForms.RowStyle(WinForms.SizeType.Absolute, 32));
+        layout.RowStyles.Add(new WinForms.RowStyle(WinForms.SizeType.Absolute, 32));
         layout.RowStyles.Add(new WinForms.RowStyle(WinForms.SizeType.AutoSize));
 
         using var summary = new WinForms.Label
@@ -1340,9 +1156,10 @@ public class ReplayTradeJournalIndicator : Indicator
         layout.Controls.Add(summary, 0, 0);
         layout.SetColumnSpan(summary, 2);
 
-        var note1Box = AddNoteRow(layout, 1, "Note 1", note1);
-        var note2Box = AddNoteRow(layout, 2, "Note 2", note2);
-        var note3Box = AddNoteRow(layout, 3, "Note 3", note3);
+        var tagsBox = AddNoteRow(layout, 1, "Tags", TradeTags.Format(tags));
+        var note1Box = AddNoteRow(layout, 2, "Note 1", note1);
+        var note2Box = AddNoteRow(layout, 3, "Note 2", note2);
+        var note3Box = AddNoteRow(layout, 4, "Note 3", note3);
 
         using var buttons = new WinForms.FlowLayoutPanel
         {
@@ -1364,7 +1181,7 @@ public class ReplayTradeJournalIndicator : Indicator
         };
         buttons.Controls.Add(ok);
         buttons.Controls.Add(cancel);
-        layout.Controls.Add(buttons, 0, 4);
+        layout.Controls.Add(buttons, 0, 5);
         layout.SetColumnSpan(buttons, 2);
 
         form.Controls.Add(layout);
@@ -1374,6 +1191,7 @@ public class ReplayTradeJournalIndicator : Indicator
         if (form.ShowDialog() != WinForms.DialogResult.OK)
             return false;
 
+        tags = TradeTags.Parse(tagsBox.Text);
         note1 = note1Box.Text.Trim();
         note2 = note2Box.Text.Trim();
         note3 = note3Box.Text.Trim();
@@ -1392,8 +1210,8 @@ public class ReplayTradeJournalIndicator : Indicator
         var textBox = new WinForms.TextBox
         {
             Text = value,
-            Multiline = true,
-            ScrollBars = WinForms.ScrollBars.Vertical,
+            Multiline = false,
+            ScrollBars = WinForms.ScrollBars.None,
             Dock = WinForms.DockStyle.Fill
         };
 
@@ -1454,29 +1272,17 @@ public class ReplayTradeJournalIndicator : Indicator
 
     private StoreState LoadStateNoLock()
     {
-        var path = StorePath();
-        if (!File.Exists(path))
-            return new StoreState();
-
-        try
-        {
-            return JsonSerializer.Deserialize<StoreState>(File.ReadAllText(path), JsonOptions) ?? new StoreState();
-        }
-        catch
-        {
-            return new StoreState();
-        }
+        return new ReplayTradeStore(StorePath()).Load();
     }
 
     private void SaveStateNoLock(StoreState state)
     {
-        var path = StorePath();
-        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-        File.WriteAllText(path, JsonSerializer.Serialize(state, JsonOptions));
+        new ReplayTradeStore(StorePath()).Save(state);
     }
 
     private void ExportCsv()
     {
+        var filterTags = TradeTags.Parse(ExportTagFilter);
         List<ReplayTrade> trades;
         lock (StoreSync)
         {
@@ -1484,6 +1290,7 @@ public class ReplayTradeJournalIndicator : Indicator
             var timeFrame = CurrentTimeFrame();
             trades = LoadStateNoLock().Trades
                 .Where(x => x.Instrument == instrument && x.TimeFrame == timeFrame)
+                .Where(x => TradeTags.MatchesAny(x.Tags, filterTags))
                 .OrderBy(x => x.SignalTime)
                 .ToList();
         }
@@ -1493,7 +1300,8 @@ public class ReplayTradeJournalIndicator : Indicator
             var path = ExportPath();
             Directory.CreateDirectory(Path.GetDirectoryName(path)!);
             File.WriteAllText(path, BuildCsv(trades), new UTF8Encoding(true));
-            _lastMessage = $"Exported {trades.Count} trades: {path}";
+            var filterLabel = filterTags.Count == 0 ? string.Empty : $" matching tags [{TradeTags.Format(filterTags)}]";
+            _lastMessage = $"Exported {trades.Count}{filterLabel} trades: {path}";
         }
         catch (Exception ex)
         {
@@ -1503,6 +1311,7 @@ public class ReplayTradeJournalIndicator : Indicator
 
     private void ExportAtasExcel()
     {
+        var filterTags = TradeTags.Parse(ExportTagFilter);
         List<ReplayTrade> trades;
         lock (StoreSync)
         {
@@ -1510,6 +1319,7 @@ public class ReplayTradeJournalIndicator : Indicator
             var timeFrame = CurrentTimeFrame();
             trades = LoadStateNoLock().Trades
                 .Where(x => x.Instrument == instrument && x.TimeFrame == timeFrame)
+                .Where(x => TradeTags.MatchesAny(x.Tags, filterTags))
                 .Where(IsCompletedAtasTrade)
                 .OrderBy(x => x.EntryTime ?? x.SignalTime)
                 .ToList();
@@ -1517,7 +1327,8 @@ public class ReplayTradeJournalIndicator : Indicator
 
         if (trades.Count == 0)
         {
-            _lastMessage = "ATAS export failed: no completed trades";
+            var emptyFilterLabel = filterTags.Count == 0 ? string.Empty : $" matching tags [{TradeTags.Format(filterTags)}]";
+            _lastMessage = $"ATAS export failed: no completed trades{emptyFilterLabel}";
             return;
         }
 
@@ -1526,7 +1337,8 @@ public class ReplayTradeJournalIndicator : Indicator
             var path = AtasExportPath();
             Directory.CreateDirectory(Path.GetDirectoryName(path)!);
             WriteAtasWorkbook(path, trades);
-            _lastMessage = $"Exported ATAS Excel {trades.Count} trades: {path}";
+            var filterLabel = filterTags.Count == 0 ? string.Empty : $" matching tags [{TradeTags.Format(filterTags)}]";
+            _lastMessage = $"Exported ATAS Excel {trades.Count}{filterLabel} trades: {path}";
         }
         catch (Exception ex)
         {
@@ -1544,364 +1356,7 @@ public class ReplayTradeJournalIndicator : Indicator
 
     private void WriteAtasWorkbook(string path, IReadOnlyList<ReplayTrade> trades)
     {
-        if (File.Exists(path))
-            File.Delete(path);
-
-        using var archive = ZipFile.Open(path, ZipArchiveMode.Create);
-        AddZipEntry(archive, "[Content_Types].xml", BuildAtasContentTypesXml());
-        AddZipEntry(archive, "_rels/.rels", "<?xml version=\"1.0\" encoding=\"UTF-8\"?><Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"><Relationship Id=\"rId1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument\" Target=\"xl/workbook.xml\"/></Relationships>");
-        AddZipEntry(archive, "docProps/app.xml", "<?xml version=\"1.0\" encoding=\"UTF-8\"?><Properties xmlns=\"http://schemas.openxmlformats.org/officeDocument/2006/extended-properties\"><Application>AtasReplayTrader</Application></Properties>");
-        AddZipEntry(archive, "xl/workbook.xml", BuildAtasWorkbookXml());
-        AddZipEntry(archive, "xl/_rels/workbook.xml.rels", BuildAtasWorkbookRelsXml());
-        AddZipEntry(archive, "xl/styles.xml", BuildAtasStylesXml());
-        AddZipEntry(archive, "xl/worksheets/sheet1.xml", BuildAtasWorksheetXml(BuildAtasStatisticsRows(trades), AtasStatisticsColumnWidths()));
-        AddZipEntry(archive, "xl/worksheets/sheet2.xml", BuildAtasWorksheetXml(BuildAtasLogRows(trades), AtasLogColumnWidths()));
-        AddZipEntry(archive, "xl/worksheets/sheet3.xml", BuildAtasWorksheetXml(BuildAtasExecutionRows(trades), AtasExecutionColumnWidths()));
-    }
-
-    private static string BuildAtasContentTypesXml()
-    {
-        return "<?xml version=\"1.0\" encoding=\"UTF-8\"?>" +
-               "<Types xmlns=\"http://schemas.openxmlformats.org/package/2006/content-types\">" +
-               "<Default Extension=\"rels\" ContentType=\"application/vnd.openxmlformats-package.relationships+xml\"/>" +
-               "<Default Extension=\"xml\" ContentType=\"application/xml\"/>" +
-               "<Override PartName=\"/xl/workbook.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml\"/>" +
-               "<Override PartName=\"/xl/styles.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml\"/>" +
-               "<Override PartName=\"/xl/worksheets/sheet1.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml\"/>" +
-               "<Override PartName=\"/xl/worksheets/sheet2.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml\"/>" +
-               "<Override PartName=\"/xl/worksheets/sheet3.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml\"/>" +
-               "<Override PartName=\"/docProps/app.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.extended-properties+xml\"/>" +
-               "</Types>";
-    }
-
-    private static string BuildAtasWorkbookXml()
-    {
-        return "<?xml version=\"1.0\" encoding=\"UTF-8\"?>" +
-               "<workbook xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\" xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\">" +
-               "<sheets>" +
-               "<sheet name=\"统计数据\" sheetId=\"1\" r:id=\"rId1\"/>" +
-               "<sheet name=\"日志\" sheetId=\"2\" r:id=\"rId2\"/>" +
-               "<sheet name=\"交易情况\" sheetId=\"3\" r:id=\"rId3\"/>" +
-               "</sheets></workbook>";
-    }
-
-    private static string BuildAtasWorkbookRelsXml()
-    {
-        return "<?xml version=\"1.0\" encoding=\"UTF-8\"?>" +
-               "<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">" +
-               "<Relationship Id=\"rId1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet\" Target=\"worksheets/sheet1.xml\"/>" +
-               "<Relationship Id=\"rId2\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet\" Target=\"worksheets/sheet2.xml\"/>" +
-               "<Relationship Id=\"rId3\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet\" Target=\"worksheets/sheet3.xml\"/>" +
-               "<Relationship Id=\"rId4\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles\" Target=\"styles.xml\"/>" +
-               "</Relationships>";
-    }
-
-    private static string BuildAtasStylesXml()
-    {
-        return "<?xml version=\"1.0\" encoding=\"UTF-8\"?>" +
-               "<styleSheet xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\">" +
-               "<fonts count=\"2\"><font><sz val=\"11\"/><name val=\"Calibri\"/></font><font><b/><sz val=\"11\"/><name val=\"Calibri\"/></font></fonts>" +
-               "<fills count=\"3\"><fill><patternFill patternType=\"none\"/></fill><fill><patternFill patternType=\"gray125\"/></fill><fill><patternFill patternType=\"solid\"><fgColor rgb=\"FFD9EAF7\"/><bgColor indexed=\"64\"/></patternFill></fill></fills>" +
-               "<borders count=\"1\"><border><left/><right/><top/><bottom/><diagonal/></border></borders>" +
-               "<cellStyleXfs count=\"1\"><xf numFmtId=\"0\" fontId=\"0\" fillId=\"0\" borderId=\"0\"/></cellStyleXfs>" +
-               "<cellXfs count=\"3\"><xf numFmtId=\"0\" fontId=\"0\" fillId=\"0\" borderId=\"0\" xfId=\"0\"/><xf numFmtId=\"0\" fontId=\"1\" fillId=\"2\" borderId=\"0\" xfId=\"0\" applyFont=\"1\" applyFill=\"1\"/><xf numFmtId=\"0\" fontId=\"0\" fillId=\"0\" borderId=\"0\" xfId=\"0\"/></cellXfs>" +
-               "<cellStyles count=\"1\"><cellStyle name=\"Normal\" xfId=\"0\" builtinId=\"0\"/></cellStyles>" +
-               "</styleSheet>";
-    }
-
-    private string BuildAtasWorksheetXml(IReadOnlyList<IReadOnlyList<object?>> rows, IReadOnlyDictionary<int, double> widths)
-    {
-        var sb = new StringBuilder();
-        sb.Append("<?xml version=\"1.0\" encoding=\"UTF-8\"?>");
-        sb.Append("<worksheet xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\"><cols>");
-        foreach (var width in widths.OrderBy(x => x.Key))
-            sb.Append($"<col min=\"{width.Key}\" max=\"{width.Key}\" width=\"{width.Value.ToString("0.######", CultureInfo.InvariantCulture)}\" customWidth=\"1\"/>");
-
-        sb.Append("</cols><sheetData>");
-        for (var r = 0; r < rows.Count; r++)
-            AppendAtasRow(sb, r + 1, rows[r], r == 0);
-
-        sb.Append("</sheetData></worksheet>");
-        return sb.ToString();
-    }
-
-    private static void AppendAtasRow(StringBuilder sb, int rowIndex, IReadOnlyList<object?> values, bool header)
-    {
-        sb.Append($"<row r=\"{rowIndex}\">");
-        for (var i = 0; i < values.Count; i++)
-            AppendAtasCell(sb, rowIndex, i + 1, values[i], header);
-
-        sb.Append("</row>");
-    }
-
-    private static void AppendAtasCell(StringBuilder sb, int rowIndex, int columnIndex, object? value, bool header)
-    {
-        var reference = $"{ColumnName(columnIndex)}{rowIndex}";
-        var style = header ? " s=\"1\"" : string.Empty;
-        if (value is null)
-        {
-            sb.Append($"<c r=\"{reference}\"{style}/>");
-            return;
-        }
-
-        if (value is int or long or double or float or decimal)
-        {
-            sb.Append($"<c r=\"{reference}\"{style}><v>{Convert.ToDecimal(value, CultureInfo.InvariantCulture).ToString("0.########", CultureInfo.InvariantCulture)}</v></c>");
-            return;
-        }
-
-        sb.Append($"<c r=\"{reference}\" t=\"inlineStr\"{style}><is><t>{EscapeXml(Convert.ToString(value, CultureInfo.InvariantCulture) ?? string.Empty)}</t></is></c>");
-    }
-
-    private IReadOnlyList<IReadOnlyList<object?>> BuildAtasStatisticsRows(IReadOnlyList<ReplayTrade> trades)
-    {
-        var all = BuildAtasStatistics(trades);
-        var longs = BuildAtasStatistics(trades.Where(x => x.Side == TradeSide.Long).ToList());
-        var shorts = BuildAtasStatistics(trades.Where(x => x.Side == TradeSide.Short).ToList());
-        var rows = new List<IReadOnlyList<object?>>
-        {
-            new object?[] { "名称", "总数", "多头头寸", "空头头寸" }
-        };
-
-        foreach (var row in AtasStatisticsRowNames())
-            rows.Add(new object?[] { row.Label, row.Value(all), row.Value(longs), row.Value(shorts) });
-
-        return rows;
-    }
-
-    private sealed class AtasStats
-    {
-        public int TradeCount { get; init; }
-        public decimal GrossPnl { get; init; }
-        public decimal NetPnl { get; init; }
-        public decimal MaxDrawdown { get; init; }
-        public string MaxDrawdownTime { get; init; } = string.Empty;
-        public decimal MaxRelativeDrawdown { get; init; }
-        public decimal ProfitFactor { get; init; }
-        public decimal Profitability { get; init; }
-        public int WinningTrades { get; init; }
-        public decimal WinningTotal { get; init; }
-        public decimal GrossProfit { get; init; }
-        public decimal AverageProfit { get; init; }
-        public int LosingTrades { get; init; }
-        public decimal LosingTotal { get; init; }
-        public decimal GrossLoss { get; init; }
-        public decimal AverageLoss { get; init; }
-        public decimal WinRate { get; init; }
-        public decimal PayoffRatio { get; init; }
-        public int TotalDays { get; init; }
-        public int ProfitableDays { get; init; }
-        public int LosingDays { get; init; }
-        public decimal ProfitableDayPercent { get; init; }
-        public decimal DailyPnl { get; init; }
-        public decimal TradesPerDay { get; init; }
-        public decimal BestTrade { get; init; }
-        public decimal WorstTrade { get; init; }
-        public decimal SharpeRatio { get; init; }
-        public string AverageDuration { get; init; } = string.Empty;
-        public int MaxConsecutiveWins { get; init; }
-        public int MaxConsecutiveLosses { get; init; }
-        public int AccountAgeDays { get; init; }
-        public string LastTradeTime { get; init; } = string.Empty;
-        public decimal Commission { get; init; }
-    }
-
-    private static AtasStats BuildAtasStatistics(IReadOnlyList<ReplayTrade> trades)
-    {
-        if (trades.Count == 0)
-            return new AtasStats();
-
-        var ordered = trades.OrderBy(x => x.ExitTime ?? x.EntryTime ?? x.SignalTime).ToList();
-        var pnls = ordered.Select(x => x.PnlMoney).ToList();
-        var wins = pnls.Where(x => x > 0).ToList();
-        var losses = pnls.Where(x => x < 0).ToList();
-        var daily = ordered
-            .GroupBy(x => (x.ExitTime ?? x.EntryTime ?? x.SignalTime).Date)
-            .Select(x => x.Sum(t => t.PnlMoney))
-            .ToList();
-
-        var cumulative = 0m;
-        var peak = 0m;
-        var maxDrawdown = 0m;
-        var maxDrawdownTime = string.Empty;
-        foreach (var trade in ordered)
-        {
-            cumulative += trade.PnlMoney;
-            peak = Math.Max(peak, cumulative);
-            var drawdown = peak - cumulative;
-            if (drawdown > maxDrawdown)
-            {
-                maxDrawdown = drawdown;
-                maxDrawdownTime = FormatAtasDateTime(trade.ExitTime ?? trade.EntryTime ?? trade.SignalTime);
-            }
-        }
-
-        var first = ordered.Min(x => x.EntryTime ?? x.SignalTime).Date;
-        var last = ordered.Max(x => x.ExitTime ?? x.EntryTime ?? x.SignalTime).Date;
-        var accountAgeDays = Math.Max(1, (last - first).Days + 1);
-        var totalDays = daily.Count;
-        var grossProfit = wins.Sum();
-        var grossLoss = losses.Sum();
-        var averageProfit = wins.Count == 0 ? 0 : grossProfit / wins.Count;
-        var averageLoss = losses.Count == 0 ? 0 : grossLoss / losses.Count;
-
-        return new AtasStats
-        {
-            TradeCount = ordered.Count,
-            GrossPnl = RoundDisplay(pnls.Sum()),
-            NetPnl = RoundDisplay(pnls.Sum()),
-            MaxDrawdown = RoundDisplay(maxDrawdown),
-            MaxDrawdownTime = maxDrawdownTime,
-            MaxRelativeDrawdown = peak <= 0 ? 0 : RoundDisplay(maxDrawdown / peak * 100m),
-            ProfitFactor = grossLoss == 0 ? 0 : RoundDisplay(grossProfit / Math.Abs(grossLoss)),
-            Profitability = ordered.Count == 0 ? 0 : RoundDisplay((decimal)wins.Count / ordered.Count),
-            WinningTrades = wins.Count,
-            WinningTotal = RoundDisplay(grossProfit),
-            GrossProfit = RoundDisplay(grossProfit),
-            AverageProfit = RoundDisplay(averageProfit),
-            LosingTrades = losses.Count,
-            LosingTotal = RoundDisplay(grossLoss),
-            GrossLoss = RoundDisplay(grossLoss),
-            AverageLoss = RoundDisplay(averageLoss),
-            WinRate = ordered.Count == 0 ? 0 : RoundDisplay((decimal)wins.Count / ordered.Count * 100m),
-            PayoffRatio = averageLoss == 0 ? 0 : RoundDisplay(averageProfit / Math.Abs(averageLoss)),
-            TotalDays = totalDays,
-            ProfitableDays = daily.Count(x => x > 0),
-            LosingDays = daily.Count(x => x < 0),
-            ProfitableDayPercent = totalDays == 0 ? 0 : RoundDisplay((decimal)daily.Count(x => x > 0) / totalDays * 100m),
-            DailyPnl = totalDays == 0 ? 0 : RoundDisplay(pnls.Sum() / totalDays),
-            TradesPerDay = totalDays == 0 ? 0 : RoundDisplay((decimal)ordered.Count / totalDays),
-            BestTrade = RoundDisplay(pnls.Max()),
-            WorstTrade = RoundDisplay(pnls.Min()),
-            SharpeRatio = CalculateSharpe(daily),
-            AverageDuration = FormatDuration(ordered),
-            MaxConsecutiveWins = MaxConsecutive(ordered, x => x.PnlMoney > 0),
-            MaxConsecutiveLosses = MaxConsecutive(ordered, x => x.PnlMoney < 0),
-            AccountAgeDays = accountAgeDays,
-            LastTradeTime = FormatAtasDateTime(ordered.Max(x => x.ExitTime ?? x.EntryTime ?? x.SignalTime)),
-            Commission = 0
-        };
-    }
-
-    private static IReadOnlyList<(string Label, Func<AtasStats, object?> Value)> AtasStatisticsRowNames()
-    {
-        return new (string, Func<AtasStats, object?>)[]
-        {
-            ("交易总笔数", x => x.TradeCount),
-            ("总盈亏", x => x.GrossPnl),
-            ("净盈亏", x => x.NetPnl),
-            ("最大回撤", x => x.MaxDrawdown),
-            ("最大回撤日期", x => x.MaxDrawdownTime),
-            ("最大相对跌幅", x => x.MaxRelativeDrawdown),
-            ("利润系数", x => x.ProfitFactor),
-            ("利润率", x => x.Profitability),
-            ("盈利的交易", x => x.WinningTrades),
-            ("盈利总计", x => x.WinningTotal),
-            ("总盈利", x => x.GrossProfit),
-            ("平均盈利", x => x.AverageProfit),
-            ("亏损的交易", x => x.LosingTrades),
-            ("亏损总额", x => x.LosingTotal),
-            ("总亏损", x => x.GrossLoss),
-            ("平均亏损", x => x.AverageLoss),
-            ("胜率", x => x.WinRate),
-            ("盈亏比", x => x.PayoffRatio),
-            ("总天数", x => x.TotalDays),
-            ("盈利天数", x => x.ProfitableDays),
-            ("亏损天数", x => x.LosingDays),
-            ("盈利日 %", x => x.ProfitableDayPercent),
-            ("每日盈亏", x => x.DailyPnl),
-            ("最佳交易", x => x.BestTrade),
-            ("最差交易", x => x.WorstTrade),
-            ("夏普比率", x => x.SharpeRatio),
-            ("每日交易次数", x => x.TradesPerDay),
-            ("平均交易时长", x => x.AverageDuration),
-            ("最大连续盈利", x => x.MaxConsecutiveWins),
-            ("最大连续亏损", x => x.MaxConsecutiveLosses),
-            ("账户年龄(天)", x => x.AccountAgeDays),
-            ("最后交易日期", x => x.LastTradeTime),
-            ("手续费", x => x.Commission)
-        };
-    }
-
-    private IReadOnlyList<IReadOnlyList<object?>> BuildAtasLogRows(IReadOnlyList<ReplayTrade> trades)
-    {
-        var account = "Replay";
-        var symbol = EffectiveAtasExportSymbol();
-        var tick = InstrumentTickSize();
-        var rows = new List<IReadOnlyList<object?>>
-        {
-            new object?[] { "账户", "品种", "开仓时间", "开仓价", "开仓量", "平仓时间", "平仓价", "平仓量", "价格盈亏", "利润(ticks)", "PnL", "备注" }
-        };
-
-        foreach (var trade in trades)
-        {
-            var direction = Direction(trade.Side);
-            var pricePnl = RoundDisplay((trade.ExitPrice!.Value - trade.EntryPrice) * direction);
-            var ticks = tick <= 0 ? 0 : RoundDisplay(pricePnl / tick);
-            var openQty = trade.Side == TradeSide.Long ? trade.Lots : -trade.Lots;
-            var closeQty = -openQty;
-            rows.Add(new object?[]
-            {
-                account,
-                symbol,
-                FormatAtasDateTime(trade.EntryTime!.Value),
-                trade.EntryPrice,
-                openQty,
-                FormatAtasDateTime(trade.ExitTime!.Value),
-                trade.ExitPrice.Value,
-                closeQty,
-                pricePnl,
-                ticks,
-                trade.PnlMoney,
-                FormatFullNote(trade)
-            });
-        }
-
-        return rows;
-    }
-
-    private IReadOnlyList<IReadOnlyList<object?>> BuildAtasExecutionRows(IReadOnlyList<ReplayTrade> trades)
-    {
-        var account = "Replay";
-        var symbol = EffectiveAtasExportSymbol();
-        var rows = new List<IReadOnlyList<object?>>
-        {
-            new object?[] { "账户", "品种", "时间", "市场ID", "方向", "价格", "交易量", "路径", "手续费" }
-        };
-
-        var index = 1;
-        foreach (var trade in trades)
-        {
-            var entrySide = trade.Side == TradeSide.Long ? "Buy" : "Sell";
-            var exitSide = trade.Side == TradeSide.Long ? "Sell" : "Buy";
-            rows.Add(new object?[]
-            {
-                account,
-                symbol,
-                FormatAtasDateTime(trade.EntryTime!.Value),
-                $"R{index:000000}-E",
-                entrySide,
-                trade.EntryPrice,
-                trade.Lots,
-                null,
-                0
-            });
-            rows.Add(new object?[]
-            {
-                account,
-                symbol,
-                FormatAtasDateTime(trade.ExitTime!.Value),
-                $"R{index:000000}-X",
-                exitSide,
-                trade.ExitPrice!.Value,
-                trade.Lots,
-                null,
-                0
-            });
-            index++;
-        }
-
-        return rows;
+        AtasWorkbookExporter.Write(path, trades, EffectiveAtasExportSymbol(), InstrumentTickSize());
     }
 
     private void ImportCsv()
@@ -2021,925 +1476,10 @@ public class ReplayTradeJournalIndicator : Indicator
 
     private List<ReplayTrade> ReadReplayTradesFromCsv(string path)
     {
-        var records = ParseCsvRecords(File.ReadAllText(path, Encoding.UTF8));
-        if (records.Count == 0)
-            return new List<ReplayTrade>();
-
-        var headers = records[0];
-        var headerByName = headers
-            .Select((name, index) => (Name: name.Trim().TrimStart('\uFEFF'), Index: index))
-            .Where(x => !string.IsNullOrWhiteSpace(x.Name))
-            .GroupBy(x => x.Name, StringComparer.OrdinalIgnoreCase)
-            .ToDictionary(x => x.Key, x => x.First().Index, StringComparer.OrdinalIgnoreCase);
-
-        var requiredColumns = new[]
-        {
-            "replayTradeId",
-            "replayInstrument",
-            "replayTimeFrame",
-            "replaySide",
-            "replayMode",
-            "replayResult",
-            "replaySignalTime",
-            "replayEntryPrice",
-            "replayStopPrice",
-            "replayTargetPrice",
-            "replayRiskPoints",
-            "replayRewardRiskRatio",
-            "replayLots",
-            "replayPointValue",
-            "replayRMultiple"
-        };
-
-        var missing = requiredColumns.Where(x => !headerByName.ContainsKey(x)).ToList();
-        if (missing.Count > 0)
-            throw new InvalidOperationException($"restore columns not found: {string.Join(", ", missing)}");
-
-        var trades = new List<ReplayTrade>();
-        var seenIds = new HashSet<string>(StringComparer.Ordinal);
-        for (var rowIndex = 1; rowIndex < records.Count; rowIndex++)
-        {
-            var row = records[rowIndex];
-            if (row.All(string.IsNullOrWhiteSpace))
-                continue;
-
-            var id = Field(row, headerByName, "replayTradeId").Trim();
-            if (string.IsNullOrWhiteSpace(id))
-                continue;
-
-            if (!seenIds.Add(id))
-                throw new InvalidOperationException($"duplicate replayTradeId at row {rowIndex + 1}: {id}");
-
-            var signalTime = ParseReplayDateTime(Field(row, headerByName, "replaySignalTime"), "replaySignalTime", rowIndex);
-            var trade = new ReplayTrade
-            {
-                Id = id,
-                Instrument = Field(row, headerByName, "replayInstrument").Trim(),
-                TimeFrame = Field(row, headerByName, "replayTimeFrame").Trim(),
-                Side = ParseEnum<TradeSide>(Field(row, headerByName, "replaySide"), "replaySide", rowIndex),
-                Mode = ParseEnum<EntryMode>(Field(row, headerByName, "replayMode"), "replayMode", rowIndex),
-                Result = ParseEnum<TradeResult>(Field(row, headerByName, "replayResult"), "replayResult", rowIndex),
-                SignalTime = signalTime,
-                SignalBar = ResolveBar(signalTime),
-                EntryTime = ParseOptionalReplayDateTime(Field(row, headerByName, "replayEntryTime"), "replayEntryTime", rowIndex),
-                ExitTime = ParseOptionalReplayDateTime(Field(row, headerByName, "replayExitTime"), "replayExitTime", rowIndex),
-                EntryPrice = ParseDecimal(Field(row, headerByName, "replayEntryPrice"), "replayEntryPrice", rowIndex),
-                StopPrice = ParseDecimal(Field(row, headerByName, "replayStopPrice"), "replayStopPrice", rowIndex),
-                TargetPrice = ParseDecimal(Field(row, headerByName, "replayTargetPrice"), "replayTargetPrice", rowIndex),
-                ExitPrice = ParseOptionalDecimal(Field(row, headerByName, "replayExitPrice"), "replayExitPrice", rowIndex),
-                RiskPoints = ParseDecimal(Field(row, headerByName, "replayRiskPoints"), "replayRiskPoints", rowIndex),
-                RewardRiskRatio = ParseDecimal(Field(row, headerByName, "replayRewardRiskRatio"), "replayRewardRiskRatio", rowIndex),
-                TargetMode = ParseOptionalEnum(Field(row, headerByName, "replayTargetMode"), TargetMode.FixedRewardRisk),
-                Lots = ParseInt(Field(row, headerByName, "replayLots"), "replayLots", rowIndex),
-                PointValue = ParseDecimal(Field(row, headerByName, "replayPointValue"), "replayPointValue", rowIndex),
-                RMultiple = ParseDecimal(Field(row, headerByName, "replayRMultiple"), "replayRMultiple", rowIndex),
-                MaxFavorablePoints = ParseOptionalDecimal(Field(row, headerByName, "replayMaxFavorablePoints"), "replayMaxFavorablePoints", rowIndex) ?? 0,
-                MaxAdversePoints = ParseOptionalDecimal(Field(row, headerByName, "replayMaxAdversePoints"), "replayMaxAdversePoints", rowIndex) ?? 0,
-                MaxFavorableMoney = ParseOptionalDecimal(Field(row, headerByName, "replayMaxFavorableMoney"), "replayMaxFavorableMoney", rowIndex) ?? 0,
-                MaxAdverseMoney = ParseOptionalDecimal(Field(row, headerByName, "replayMaxAdverseMoney"), "replayMaxAdverseMoney", rowIndex) ?? 0,
-                TimeZone = Field(row, headerByName, "replayTimeZone").Trim(),
-                CreatedAt = ParseOptionalReplayDateTime(Field(row, headerByName, "replayCreatedAt"), "replayCreatedAt", rowIndex) ?? DateTime.Now,
-                Note1 = FirstNonEmptyField(row, headerByName, "replayNote1", "\u5907\u6ce81"),
-                Note2 = FirstNonEmptyField(row, headerByName, "replayNote2", "\u5907\u6ce82"),
-                Note3 = FirstNonEmptyField(row, headerByName, "replayNote3", "\u5907\u6ce83")
-            };
-
-            trade.PnlMoney = trade.ExitPrice.HasValue
-                ? RoundDisplay((trade.ExitPrice.Value - trade.EntryPrice) * Direction(trade.Side) * trade.PointValue * trade.Lots)
-                : 0;
-
-            if (string.IsNullOrWhiteSpace(trade.TimeZone))
-                trade.TimeZone = string.IsNullOrWhiteSpace(TimeZoneLabel) ? "UTC+8" : TimeZoneLabel.Trim();
-
-            trades.Add(trade);
-        }
-
-        return trades;
-    }
-
-    private static List<string[]> ParseCsvRecords(string text)
-    {
-        var records = new List<string[]>();
-        var row = new List<string>();
-        var field = new StringBuilder();
-        var inQuotes = false;
-
-        for (var i = 0; i < text.Length; i++)
-        {
-            var ch = text[i];
-            if (inQuotes)
-            {
-                if (ch == '"')
-                {
-                    if (i + 1 < text.Length && text[i + 1] == '"')
-                    {
-                        field.Append('"');
-                        i++;
-                    }
-                    else
-                    {
-                        inQuotes = false;
-                    }
-                }
-                else
-                {
-                    field.Append(ch);
-                }
-
-                continue;
-            }
-
-            if (ch == '"')
-            {
-                inQuotes = true;
-                continue;
-            }
-
-            if (ch == ',')
-            {
-                row.Add(field.ToString());
-                field.Clear();
-                continue;
-            }
-
-            if (ch is '\r' or '\n')
-            {
-                if (ch == '\r' && i + 1 < text.Length && text[i + 1] == '\n')
-                    i++;
-
-                row.Add(field.ToString());
-                field.Clear();
-                records.Add(row.ToArray());
-                row.Clear();
-                continue;
-            }
-
-            field.Append(ch);
-        }
-
-        if (field.Length > 0 || row.Count > 0)
-        {
-            row.Add(field.ToString());
-            records.Add(row.ToArray());
-        }
-
-        return records;
-    }
-
-    private static string Field(IReadOnlyList<string> row, IReadOnlyDictionary<string, int> headerByName, string name)
-    {
-        return headerByName.TryGetValue(name, out var index) && index < row.Count
-            ? row[index]
-            : string.Empty;
-    }
-
-    private static string FirstNonEmptyField(IReadOnlyList<string> row, IReadOnlyDictionary<string, int> headerByName, params string[] names)
-    {
-        foreach (var name in names)
-        {
-            var value = Field(row, headerByName, name).Trim();
-            if (!string.IsNullOrWhiteSpace(value))
-                return value;
-        }
-
-        return string.Empty;
-    }
-
-    private static T ParseEnum<T>(string value, string column, int rowIndex)
-        where T : struct
-    {
-        if (Enum.TryParse<T>(value.Trim(), ignoreCase: true, out var parsed))
-            return parsed;
-
-        throw new InvalidOperationException($"invalid {column} at row {rowIndex + 1}: {value}");
-    }
-
-    private static T ParseOptionalEnum<T>(string value, T fallback)
-        where T : struct
-    {
-        return Enum.TryParse<T>(value.Trim(), ignoreCase: true, out var parsed)
-            ? parsed
-            : fallback;
-    }
-
-    private static DateTime ParseReplayDateTime(string value, string column, int rowIndex)
-    {
-        return ParseOptionalReplayDateTime(value, column, rowIndex)
-               ?? throw new InvalidOperationException($"missing {column} at row {rowIndex + 1}");
-    }
-
-    private static DateTime? ParseOptionalReplayDateTime(string value, string column, int rowIndex)
-    {
-        value = value.Trim();
-        if (string.IsNullOrWhiteSpace(value))
-            return null;
-
-        if (DateTime.TryParse(value, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out var parsed))
-            return parsed;
-
-        throw new InvalidOperationException($"invalid {column} at row {rowIndex + 1}: {value}");
-    }
-
-    private static decimal ParseDecimal(string value, string column, int rowIndex)
-    {
-        return ParseOptionalDecimal(value, column, rowIndex)
-               ?? throw new InvalidOperationException($"missing {column} at row {rowIndex + 1}");
-    }
-
-    private static decimal? ParseOptionalDecimal(string value, string column, int rowIndex)
-    {
-        value = value.Trim();
-        if (string.IsNullOrWhiteSpace(value))
-            return null;
-
-        if (decimal.TryParse(value, NumberStyles.Number, CultureInfo.InvariantCulture, out var parsed))
-            return parsed;
-
-        throw new InvalidOperationException($"invalid {column} at row {rowIndex + 1}: {value}");
-    }
-
-    private static int ParseInt(string value, string column, int rowIndex)
-    {
-        if (int.TryParse(value.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var parsed))
-            return parsed;
-
-        throw new InvalidOperationException($"invalid {column} at row {rowIndex + 1}: {value}");
-    }
-
-    private Dictionary<string, (string Overview, string Detail, string Footprint)> ExportTradeScreenshots(string csvPath, IReadOnlyList<ReplayTrade> trades)
-    {
-        var screenshots = new Dictionary<string, (string Overview, string Detail, string Footprint)>(StringComparer.Ordinal);
-        if (trades.Count == 0)
-            return screenshots;
-
-        var root = Path.Combine(
-            Path.GetDirectoryName(csvPath)!,
-            $"{Path.GetFileNameWithoutExtension(csvPath)}-screenshots");
-        Directory.CreateDirectory(root);
-
-        var channels = LoadDrawingChannels();
-        var bigTradeLines = LoadBigTradeLines();
-        for (var i = 0; i < trades.Count; i++)
-        {
-            var trade = trades[i];
-            var stem = $"{i + 1:000}_{SanitizeFilePart(trade.SignalTime.ToString("yyyyMMdd-HHmm", CultureInfo.InvariantCulture))}_{trade.Id[..Math.Min(8, trade.Id.Length)]}";
-            var overviewPath = Path.Combine(root, $"{stem}_overview.png");
-            var detailPath = Path.Combine(root, $"{stem}_detail.png");
-            var footprintPath = Path.Combine(root, $"{stem}_footprint.png");
-            SaveTradeScreenshot(overviewPath, trade, channels, bigTradeLines, isDetail: false);
-            SaveTradeScreenshot(detailPath, trade, channels, bigTradeLines, isDetail: true);
-            SaveFootprintScreenshot(footprintPath, trade, channels, bigTradeLines);
-            screenshots[trade.Id] = (overviewPath, detailPath, footprintPath);
-        }
-
-        return screenshots;
-    }
-
-    private void SaveTradeScreenshot(string path, ReplayTrade trade, IReadOnlyList<DrawingChannelSnapshot> channels, IReadOnlyList<BigTradeLineSnapshot> bigTradeLines, bool isDetail)
-    {
-        var width = Math.Clamp(ScreenshotWidth, 800, 2600);
-        var height = Math.Clamp(ScreenshotHeight, 500, 1800);
-
-        if (!TryResolveExactBar(trade.SignalTime, out var signalBar))
-        {
-            SaveUnavailableScreenshot(path, trade, width, height, isDetail, "Signal candle is not loaded in the current chart history.");
-            return;
-        }
-
-        var firstBar = Math.Max(0, signalBar - (isDetail ? DetailBarsBefore : OverviewBarsBefore));
-        var lastBar = Math.Min(_lastCalculatedBar, signalBar + (isDetail ? DetailBarsAfter : OverviewBarsAfter));
-        if (trade.ExitTime.HasValue)
-            lastBar = Math.Min(_lastCalculatedBar, Math.Max(lastBar, ResolveBarForScreenshot(trade.ExitTime.Value, signalBar) + 2));
-
-        if (lastBar < firstBar)
-            lastBar = firstBar;
-
-        var candles = LoadCandleSnapshots(firstBar, lastBar);
-        if (candles.Count == 0)
-        {
-            SaveUnavailableScreenshot(path, trade, width, height, isDetail, "No candle data is loaded for this screenshot window.");
-            return;
-        }
-
-        using var bitmap = new Bitmap(width, height);
-        using var graphics = Graphics.FromImage(bitmap);
-        graphics.SmoothingMode = SmoothingMode.AntiAlias;
-        graphics.TextRenderingHint = System.Drawing.Text.TextRenderingHint.ClearTypeGridFit;
-
-        var canvas = new Rectangle(0, 0, width, height);
-        var chart = Rectangle.FromLTRB(74, 54, width - 112, height - 72);
-        using var background = new SolidBrush(Color.FromArgb(255, 18, 21, 26));
-        graphics.FillRectangle(background, canvas);
-
-        var visibleChannels = channels
-            .Where(x => PriceRangesOverlap(x.LowPrice, x.HighPrice, candles.Min(c => c.Low), candles.Max(c => c.High)))
-            .ToList();
-        var priceLow = candles.Min(x => x.Low);
-        var priceHigh = candles.Max(x => x.High);
-        IncludeTradePrices(trade, ref priceLow, ref priceHigh);
-        foreach (var channel in visibleChannels)
-        {
-            priceLow = Math.Min(priceLow, channel.LowPrice);
-            priceHigh = Math.Max(priceHigh, channel.HighPrice);
-        }
-
-        var visibleBigTradeLines = bigTradeLines
-            .Where(x => IsVisibleBigTradeLine(x, firstBar, lastBar, candles.First().Time, candles.Last().Time, priceLow, priceHigh))
-            .ToList();
-        foreach (var line in visibleBigTradeLines)
-        {
-            priceLow = Math.Min(priceLow, line.Price);
-            priceHigh = Math.Max(priceHigh, line.Price);
-        }
-
-        var padding = Math.Max(InstrumentTickSize() * 4, (priceHigh - priceLow) * 0.08m);
-        priceLow -= padding;
-        priceHigh += padding;
-        if (priceHigh <= priceLow)
-            priceHigh = priceLow + InstrumentTickSize() * 10;
-
-        DrawScreenshotFrame(graphics, chart, trade, isDetail);
-        DrawGrid(graphics, chart, priceLow, priceHigh);
-        DrawDrawingChannels(graphics, chart, priceLow, priceHigh, visibleChannels);
-        DrawScreenshotCandles(graphics, chart, candles, priceLow, priceHigh, isDetail);
-        DrawBigTradeLines(graphics, chart, priceLow, priceHigh, firstBar, lastBar, visibleBigTradeLines);
-        var tradeEndBar = trade.ExitTime.HasValue ? ResolveBarForScreenshot(trade.ExitTime.Value, signalBar) : lastBar;
-        DrawScreenshotTrade(graphics, chart, trade, priceLow, priceHigh, firstBar, lastBar, signalBar, tradeEndBar);
-        DrawScreenshotTimeFooter(graphics, chart, trade, candles);
-
-        bitmap.Save(path, ImageFormat.Png);
-    }
-
-    private void SaveFootprintScreenshot(string path, ReplayTrade trade, IReadOnlyList<DrawingChannelSnapshot> channels, IReadOnlyList<BigTradeLineSnapshot> bigTradeLines)
-    {
-        var width = Math.Clamp(ScreenshotWidth, 900, 2600);
-        var height = Math.Clamp(ScreenshotHeight, 620, 1800);
-
-        if (!TryResolveExactBar(trade.SignalTime, out var signalBar))
-        {
-            SaveUnavailableScreenshot(path, trade, width, height, isDetail: true, "Signal candle is not loaded in the current chart history.");
-            return;
-        }
-
-        var firstBar = Math.Max(0, signalBar - 1);
-        var lastBar = Math.Min(_lastCalculatedBar, signalBar + 1);
-
-        if (lastBar < firstBar)
-            lastBar = firstBar;
-
-        var candles = LoadCandleSnapshots(firstBar, lastBar);
-        if (candles.Count == 0)
-        {
-            SaveUnavailableScreenshot(path, trade, width, height, isDetail: true, "No candle data is loaded for this footprint window.");
-            return;
-        }
-
-        using var bitmap = new Bitmap(width, height);
-        using var graphics = Graphics.FromImage(bitmap);
-        graphics.SmoothingMode = SmoothingMode.AntiAlias;
-        graphics.TextRenderingHint = System.Drawing.Text.TextRenderingHint.ClearTypeGridFit;
-
-        var canvas = new Rectangle(0, 0, width, height);
-        var chart = Rectangle.FromLTRB(70, 54, width - 104, height - 64);
-        using var background = new SolidBrush(Color.FromArgb(255, 18, 21, 26));
-        graphics.FillRectangle(background, canvas);
-
-        var priceLow = candles.Min(x => x.Low);
-        var priceHigh = candles.Max(x => x.High);
-
-        var visibleChannels = channels
-            .Where(x => PriceRangesOverlap(x.LowPrice, x.HighPrice, priceLow, priceHigh))
-            .ToList();
-
-        var visibleBigTradeLines = bigTradeLines
-            .Where(x => IsVisibleBigTradeLine(x, firstBar, lastBar, candles.First().Time, candles.Last().Time, priceLow, priceHigh))
-            .ToList();
-
-        var padding = Math.Max(InstrumentTickSize() * 2, (priceHigh - priceLow) * 0.04m);
-        priceLow -= padding;
-        priceHigh += padding;
-        if (priceHigh <= priceLow)
-            priceHigh = priceLow + InstrumentTickSize() * 10;
-
-        DrawScreenshotFrame(graphics, chart, trade, isDetail: true, "footprint");
-        DrawGrid(graphics, chart, priceLow, priceHigh);
-        DrawFootprintReferenceChannels(graphics, chart, priceLow, priceHigh, visibleChannels);
-        DrawFootprintCandles(graphics, chart, candles, priceLow, priceHigh);
-        DrawFootprintBigTradeReferences(graphics, chart, priceLow, priceHigh, visibleBigTradeLines);
-        DrawFootprintTradeLevels(graphics, chart, trade, priceLow, priceHigh);
-        DrawScreenshotTimeFooter(graphics, chart, trade, candles);
-
-        bitmap.Save(path, ImageFormat.Png);
-    }
-
-    private static void SaveUnavailableScreenshot(string path, ReplayTrade trade, int width, int height, bool isDetail, string message)
-    {
-        using var bitmap = new Bitmap(width, height);
-        using var graphics = Graphics.FromImage(bitmap);
-        graphics.SmoothingMode = SmoothingMode.AntiAlias;
-        graphics.TextRenderingHint = System.Drawing.Text.TextRenderingHint.ClearTypeGridFit;
-        graphics.Clear(Color.FromArgb(255, 18, 21, 26));
-
-        using var titleFont = new Font("Segoe UI", 12, FontStyle.Bold);
-        using var textFont = new Font("Segoe UI", 10, FontStyle.Regular);
-        using var titleBrush = new SolidBrush(Color.FromArgb(238, 244, 246, 248));
-        using var mutedBrush = new SolidBrush(Color.FromArgb(190, 210, 216, 224));
-        using var borderPen = new Pen(Color.FromArgb(110, 210, 220, 230), 1);
-
-        var chart = Rectangle.FromLTRB(74, 54, width - 112, height - 72);
-        graphics.DrawRectangle(borderPen, chart);
-        graphics.DrawString($"{trade.Instrument} {trade.TimeFrame} {trade.Side} {trade.Mode} {TargetModeLabel(trade.TargetMode)} {ResultLabel(trade.Result)} {trade.RMultiple:0.##}R", titleFont, titleBrush, chart.Left, 18);
-        graphics.DrawString(isDetail ? "detail" : "overview", textFont, mutedBrush, chart.Right - 76, 22);
-        graphics.DrawString(message, textFont, mutedBrush, chart.Left + 20, chart.Top + 28);
-        graphics.DrawString($"Signal time: {trade.SignalTime:yyyy-MM-dd HH:mm:ss}", textFont, mutedBrush, chart.Left + 20, chart.Top + 56);
-        graphics.DrawString("Load/scroll the chart to include this date, then export again.", textFont, mutedBrush, chart.Left + 20, chart.Top + 84);
-
-        bitmap.Save(path, ImageFormat.Png);
-    }
-
-    private List<CandleSnapshot> LoadCandleSnapshots(int firstBar, int lastBar)
-    {
-        var candles = new List<CandleSnapshot>();
-        for (var bar = firstBar; bar <= lastBar; bar++)
-        {
-            var candle = GetCandle(bar);
-            if (candle is null)
-                continue;
-
-            var snapshot = new CandleSnapshot
-            {
-                Bar = bar,
-                Time = candle.Time,
-                Open = candle.Open,
-                High = candle.High,
-                Low = candle.Low,
-                Close = candle.Close
-            };
-
-            snapshot.PriceLevels.AddRange(ReadPriceLevels(candle));
-            candles.Add(snapshot);
-        }
-
-        return candles;
-    }
-
-    private List<PriceLevelSnapshot> ReadPriceLevels(IndicatorCandle candle)
-    {
-        var levels = ReadPriceLevelsFromApi(candle);
-        if (levels.Count > 0)
-            return NormalizePriceLevels(levels);
-
-        foreach (var memberName in new[] { "PriceVolumeInfo", "PriceLevels", "Levels", "Trades", "ClusterItems" })
-        {
-            var value = TryReadMemberValue(candle, memberName);
-            if (value is IEnumerable enumerable and not string)
-                ReadPriceLevelsFromEnumerable(enumerable, levels);
-
-            if (levels.Count > 0)
-                break;
-        }
-
-        return NormalizePriceLevels(levels);
-    }
-
-    private static List<PriceLevelSnapshot> ReadPriceLevelsFromApi(IndicatorCandle candle)
-    {
-        var levels = new List<PriceLevelSnapshot>();
-        try
-        {
-            foreach (var level in candle.GetAllPriceLevels())
-            {
-                levels.Add(new PriceLevelSnapshot
-                {
-                    Price = level.Price,
-                    Bid = level.Bid,
-                    Ask = level.Ask,
-                    Delta = level.Ask - level.Bid,
-                    HasData = level.Bid > 0 || level.Ask > 0
-                });
-            }
-        }
-        catch
-        {
-            return new List<PriceLevelSnapshot>();
-        }
-
-        return levels;
-    }
-
-    private static List<PriceLevelSnapshot> NormalizePriceLevels(IEnumerable<PriceLevelSnapshot> levels)
-    {
-        return levels
-            .Where(x => x.HasData)
-            .GroupBy(x => x.Price)
-            .Select(x => new PriceLevelSnapshot
-            {
-                Price = x.Key,
-                Bid = x.Sum(v => v.Bid),
-                Ask = x.Sum(v => v.Ask),
-                Delta = x.Sum(v => v.Delta),
-                HasData = true
-            })
-            .OrderByDescending(x => x.Price)
-            .ToList();
-    }
-
-    private static void ReadPriceLevelsFromEnumerable(IEnumerable enumerable, List<PriceLevelSnapshot> levels)
-    {
-        foreach (var item in enumerable)
-        {
-            if (item is null)
-                continue;
-
-            var price = TryReadDecimal(item, "Price");
-            var bid = TryReadDecimal(item, "Bid") ?? TryReadDecimal(item, "BidVolume") ?? TryReadDecimal(item, "Sell");
-            var ask = TryReadDecimal(item, "Ask") ?? TryReadDecimal(item, "AskVolume") ?? TryReadDecimal(item, "Buy");
-            var delta = TryReadDecimal(item, "Delta") ?? ((ask ?? 0m) - (bid ?? 0m));
-            if (!price.HasValue)
-                continue;
-
-            levels.Add(new PriceLevelSnapshot
-            {
-                Price = price.Value,
-                Bid = bid ?? 0m,
-                Ask = ask ?? 0m,
-                Delta = delta,
-                HasData = bid.HasValue || ask.HasValue
-            });
-        }
-    }
-
-    private static void DrawScreenshotFrame(Graphics graphics, Rectangle chart, ReplayTrade trade, bool isDetail, string? label = null)
-    {
-        using var chartBrush = new SolidBrush(Color.FromArgb(255, 24, 28, 34));
-        using var borderPen = new Pen(Color.FromArgb(110, 210, 220, 230), 1);
-        graphics.FillRectangle(chartBrush, chart);
-        graphics.DrawRectangle(borderPen, chart);
-
-        using var titleFont = new Font("Segoe UI", 12, FontStyle.Bold);
-        using var smallFont = new Font("Segoe UI", 9, FontStyle.Regular);
-        using var titleBrush = new SolidBrush(Color.FromArgb(238, 244, 246, 248));
-        using var mutedBrush = new SolidBrush(Color.FromArgb(180, 210, 216, 224));
-        var title = $"{trade.Instrument} {trade.TimeFrame} {trade.Side} {trade.Mode} {TargetModeLabel(trade.TargetMode)} {ResultLabel(trade.Result)} {trade.RMultiple:0.##}R";
-        graphics.DrawString(title, titleFont, titleBrush, chart.Left, 18);
-        graphics.DrawString(label ?? (isDetail ? "detail" : "overview"), smallFont, mutedBrush, chart.Right - 90, 22);
-    }
-
-    private static void DrawGrid(Graphics graphics, Rectangle chart, decimal priceLow, decimal priceHigh)
-    {
-        using var gridPen = new Pen(Color.FromArgb(42, 210, 220, 230), 1);
-        using var textBrush = new SolidBrush(Color.FromArgb(150, 218, 224, 230));
-        using var font = new Font("Segoe UI", 8, FontStyle.Regular);
-        for (var i = 0; i <= 6; i++)
-        {
-            var y = chart.Top + (int)Math.Round(chart.Height * i / 6.0);
-            graphics.DrawLine(gridPen, chart.Left, y, chart.Right, y);
-            var price = priceHigh - (priceHigh - priceLow) * i / 6m;
-            graphics.DrawString(FormatPrice(price), font, textBrush, chart.Right + 6, y - 7);
-        }
-    }
-
-    private static void DrawScreenshotTimeFooter(Graphics graphics, Rectangle chart, ReplayTrade trade, IReadOnlyList<CandleSnapshot> candles)
-    {
-        if (candles.Count == 0)
-            return;
-
-        using var font = new Font("Segoe UI", 8, FontStyle.Regular);
-        using var strongFont = new Font("Segoe UI", 8, FontStyle.Bold);
-        using var mutedBrush = new SolidBrush(Color.FromArgb(175, 210, 216, 224));
-        using var strongBrush = new SolidBrush(Color.FromArgb(235, 244, 246, 248));
-
-        var y = chart.Bottom + 12;
-        var first = candles.First().Time;
-        var last = candles.Last().Time;
-        graphics.DrawString($"{first:yyyy-MM-dd HH:mm}  ->  {last:HH:mm}", font, mutedBrush, chart.Left, y);
-
-        var entryText = trade.EntryTime.HasValue ? trade.EntryTime.Value.ToString("HH:mm", CultureInfo.InvariantCulture) : "--";
-        var exitText = trade.ExitTime.HasValue ? trade.ExitTime.Value.ToString("HH:mm", CultureInfo.InvariantCulture) : "--";
-        var tradeText = $"Signal {trade.SignalTime:HH:mm}   Entry {entryText}   Exit {exitText}";
-        var size = graphics.MeasureString(tradeText, strongFont);
-        graphics.DrawString(tradeText, strongFont, strongBrush, chart.Left + Math.Max(0, (chart.Width - size.Width) / 2f), y);
-    }
-
-    private static void DrawDrawingChannels(Graphics graphics, Rectangle chart, decimal priceLow, decimal priceHigh, IReadOnlyList<DrawingChannelSnapshot> channels)
-    {
-        using var font = new Font("Segoe UI", 8, FontStyle.Bold);
-        foreach (var channel in channels)
-        {
-            var y1 = PriceToY(channel.FirstPrice, priceHigh, priceLow, chart);
-            var y2 = PriceToY(channel.SecondPrice, priceHigh, priceLow, chart);
-            var top = Math.Min(y1, y2);
-            var bottom = Math.Max(y1, y2);
-            if (bottom < chart.Top || top > chart.Bottom)
-                continue;
-
-            top = Math.Clamp(top, chart.Top, chart.Bottom);
-            bottom = Math.Clamp(bottom, chart.Top, chart.Bottom);
-            if (bottom == top)
-                bottom = Math.Min(chart.Bottom, top + 2);
-
-            using var fill = new SolidBrush(Color.FromArgb(Math.Clamp((int)channel.BackgroundColor.A, 28, 96), channel.BackgroundColor));
-            using var pen = new Pen(Color.FromArgb(220, channel.LineColor), 2);
-            graphics.FillRectangle(fill, Rectangle.FromLTRB(chart.Left, top, chart.Right, bottom));
-            graphics.DrawLine(pen, chart.Left, y1, chart.Right, y1);
-            graphics.DrawLine(pen, chart.Left, y2, chart.Right, y2);
-
-            var label = string.IsNullOrWhiteSpace(channel.Annotation)
-                ? $"{FormatPrice(channel.HighPrice)} / {FormatPrice(channel.LowPrice)}"
-                : channel.Annotation!;
-            DrawTextBadge(graphics, label, font, channel.LineColor, chart.Left + 8, top + 3);
-        }
-    }
-
-    private static void DrawBigTradeLines(Graphics graphics, Rectangle chart, decimal priceLow, decimal priceHigh, int firstBar, int lastBar, IReadOnlyList<BigTradeLineSnapshot> lines)
-    {
-        if (lines.Count == 0)
-            return;
-
-        using var font = new Font("Segoe UI", 7, FontStyle.Bold);
-        var labelRows = new Dictionary<int, int>();
-        foreach (var line in lines.OrderBy(x => x.Price))
-        {
-            var y = PriceToY(line.Price, priceHigh, priceLow, chart);
-            if (y < chart.Top - 6 || y > chart.Bottom + 6)
-                continue;
-
-            var sourceBar = Math.Clamp(line.SourceBar, firstBar, lastBar);
-            var x1 = BarToScreenshotX(sourceBar, firstBar, lastBar, chart);
-            var color = SafeColorFromArgb(line.ColorArgb, Color.FromArgb(255, 25, 118, 210));
-            using var pen = new Pen(Color.FromArgb(235, color), 2);
-            graphics.DrawLine(pen, x1, y, chart.Right, y);
-
-            if (line.SourceBar >= firstBar && line.SourceBar <= lastBar)
-            {
-                using var dotBrush = new SolidBrush(Color.FromArgb(245, color));
-                graphics.FillEllipse(dotBrush, x1 - 3, y - 3, 6, 6);
-            }
-
-            var rowKey = Math.Clamp(y / 12, -10000, 10000);
-            labelRows.TryGetValue(rowKey, out var labelRow);
-            labelRows[rowKey] = labelRow + 1;
-            var label = $"{line.SourceTimeFrame} {line.Mode} {line.Volume:0}";
-            var labelX = Math.Min(chart.Right - 112, Math.Max(x1 + 4, chart.Left + 4));
-            DrawTextBadge(graphics, label, font, color, labelX, y - 18 - labelRow * 14);
-        }
-    }
-
-    private static void DrawFootprintReferenceChannels(Graphics graphics, Rectangle chart, decimal priceLow, decimal priceHigh, IReadOnlyList<DrawingChannelSnapshot> channels)
-    {
-        foreach (var channel in channels)
-        {
-            var y1 = PriceToY(channel.FirstPrice, priceHigh, priceLow, chart);
-            var y2 = PriceToY(channel.SecondPrice, priceHigh, priceLow, chart);
-            var top = Math.Min(y1, y2);
-            var bottom = Math.Max(y1, y2);
-            if (bottom < chart.Top || top > chart.Bottom)
-                continue;
-
-            top = Math.Clamp(top, chart.Top, chart.Bottom);
-            bottom = Math.Clamp(bottom, chart.Top, chart.Bottom);
-            using var fill = new SolidBrush(Color.FromArgb(22, channel.BackgroundColor));
-            using var pen = new Pen(Color.FromArgb(90, channel.LineColor), 1);
-            graphics.FillRectangle(fill, Rectangle.FromLTRB(chart.Left, top, chart.Right, Math.Max(top + 1, bottom)));
-            graphics.DrawLine(pen, chart.Left, y1, chart.Right, y1);
-            graphics.DrawLine(pen, chart.Left, y2, chart.Right, y2);
-        }
-    }
-
-    private static void DrawFootprintBigTradeReferences(Graphics graphics, Rectangle chart, decimal priceLow, decimal priceHigh, IReadOnlyList<BigTradeLineSnapshot> lines)
-    {
-        using var font = new Font("Segoe UI", 7, FontStyle.Bold);
-        foreach (var line in lines.OrderByDescending(x => x.Volume).Take(4))
-        {
-            var y = PriceToY(line.Price, priceHigh, priceLow, chart);
-            if (y < chart.Top - 6 || y > chart.Bottom + 6)
-                continue;
-
-            var color = SafeColorFromArgb(line.ColorArgb, Color.FromArgb(255, 226, 138, 0));
-            using var pen = new Pen(Color.FromArgb(135, color), 1);
-            graphics.DrawLine(pen, chart.Left, y, chart.Right, y);
-            DrawTextBadge(graphics, $"{line.Mode} {line.Volume:0}", font, color, chart.Left + 8, y - 12);
-        }
-    }
-
-    private static void DrawFootprintTradeLevels(Graphics graphics, Rectangle chart, ReplayTrade trade, decimal priceLow, decimal priceHigh)
-    {
-        using var font = new Font("Segoe UI", 7, FontStyle.Bold);
-        DrawFootprintTradeLevel(graphics, chart, priceLow, priceHigh, trade.EntryPrice, "E", Color.WhiteSmoke, font);
-        DrawFootprintTradeLevel(graphics, chart, priceLow, priceHigh, trade.TargetPrice, "TP", Color.FromArgb(70, 220, 130), font);
-        DrawFootprintTradeLevel(graphics, chart, priceLow, priceHigh, trade.StopPrice, "SL", Color.FromArgb(245, 100, 100), font);
-    }
-
-    private static void DrawFootprintTradeLevel(Graphics graphics, Rectangle chart, decimal priceLow, decimal priceHigh, decimal price, string label, Color color, Font font)
-    {
-        if (price < priceLow || price > priceHigh)
-            return;
-
-        var y = PriceToY(price, priceHigh, priceLow, chart);
-        using var pen = new Pen(Color.FromArgb(150, color), 1);
-        graphics.DrawLine(pen, chart.Left, y, chart.Right, y);
-        DrawTextBadge(graphics, $"{label} {FormatPrice(price)}", font, color, chart.Right - 78, y - 12);
-    }
-
-    private static void DrawFootprintCandles(Graphics graphics, Rectangle chart, IReadOnlyList<CandleSnapshot> candles, decimal priceLow, decimal priceHigh)
-    {
-        if (candles.Count == 0)
-            return;
-
-        var maxLevelVolume = candles
-            .SelectMany(x => x.PriceLevels)
-            .Select(x => Math.Max(x.Bid, x.Ask))
-            .DefaultIfEmpty(1m)
-            .Max();
-        if (maxLevelVolume <= 0)
-            maxLevelVolume = 1m;
-
-        using var priceFont = new Font("Consolas", 9, FontStyle.Bold);
-        using var outlinePen = new Pen(Color.FromArgb(135, 235, 238, 242), 1);
-        using var upBodyPen = new Pen(Color.FromArgb(235, 36, 170, 100), 2);
-        using var downBodyPen = new Pen(Color.FromArgb(235, 225, 70, 78), 2);
-        using var candleFill = new SolidBrush(Color.FromArgb(28, 238, 242, 246));
-
-        var slot = chart.Width / (double)Math.Max(candles.Count, 1);
-        for (var i = 0; i < candles.Count; i++)
-        {
-            var candle = candles[i];
-            var centerX = chart.Left + (int)Math.Round((i + 0.5) * slot);
-            var candleWidth = Math.Clamp((int)Math.Round(slot * 0.72), 180, 280);
-            var left = centerX - candleWidth / 2;
-            var right = centerX + candleWidth / 2;
-            var bidRight = centerX - 14;
-            var askLeft = centerX + 14;
-            var highY = PriceToY(candle.High, priceHigh, priceLow, chart);
-            var lowY = PriceToY(candle.Low, priceHigh, priceLow, chart);
-            var openY = PriceToY(candle.Open, priceHigh, priceLow, chart);
-            var closeY = PriceToY(candle.Close, priceHigh, priceLow, chart);
-            var up = candle.Close >= candle.Open;
-
-            var bodyPen = up ? upBodyPen : downBodyPen;
-            graphics.FillRectangle(candleFill, Rectangle.FromLTRB(left, highY, right, lowY));
-            graphics.DrawLine(outlinePen, centerX, highY, centerX, lowY);
-            graphics.DrawRectangle(outlinePen, Rectangle.FromLTRB(left, Math.Min(openY, closeY), right, Math.Max(openY, closeY)));
-            graphics.DrawLine(bodyPen, centerX, openY, centerX, closeY);
-
-            var lastLevelY = int.MinValue;
-            foreach (var level in candle.PriceLevels)
-            {
-                var y = PriceToY(level.Price, priceHigh, priceLow, chart);
-                if (y < chart.Top + 4 || y > chart.Bottom - 10)
-                    continue;
-
-                if (Math.Abs(y - lastLevelY) < 15)
-                    continue;
-
-                lastLevelY = y;
-                var bidWidth = (int)Math.Round((double)(level.Bid / maxLevelVolume) * (candleWidth * 0.26));
-                var askWidth = (int)Math.Round((double)(level.Ask / maxLevelVolume) * (candleWidth * 0.26));
-                using var bidBar = new SolidBrush(Color.FromArgb(95, 155, 38, 54));
-                using var askBar = new SolidBrush(Color.FromArgb(95, 30, 185, 105));
-                using var bidText = new SolidBrush(Color.FromArgb(245, 255, 104, 116));
-                using var askText = new SolidBrush(Color.FromArgb(245, 82, 226, 144));
-
-                graphics.FillRectangle(bidBar, bidRight - bidWidth, y - 5, bidWidth, 10);
-                graphics.FillRectangle(askBar, askLeft, y - 5, askWidth, 10);
-
-                var bid = ((int)level.Bid).ToString(CultureInfo.InvariantCulture);
-                var ask = ((int)level.Ask).ToString(CultureInfo.InvariantCulture);
-                var bidSize = graphics.MeasureString(bid, priceFont);
-                graphics.DrawString(bid, priceFont, bidText, bidRight - bidSize.Width - 2, y - 7);
-                graphics.DrawString(ask, priceFont, askText, askLeft + 2, y - 7);
-            }
-        }
-    }
-
-    private void DrawScreenshotCandles(Graphics graphics, Rectangle chart, IReadOnlyList<CandleSnapshot> candles, decimal priceLow, decimal priceHigh, bool isDetail)
-    {
-        if (candles.Count == 0)
-            return;
-
-        var slot = chart.Width / (double)Math.Max(candles.Count, 1);
-        for (var i = 0; i < candles.Count; i++)
-        {
-            var candle = candles[i];
-            var x = chart.Left + (int)Math.Round((i + 0.5) * slot);
-            var bodyHalf = Math.Max(2, (int)Math.Round(slot * (isDetail ? 0.27 : 0.20)));
-            var highY = PriceToY(candle.High, priceHigh, priceLow, chart);
-            var lowY = PriceToY(candle.Low, priceHigh, priceLow, chart);
-            var openY = PriceToY(candle.Open, priceHigh, priceLow, chart);
-            var closeY = PriceToY(candle.Close, priceHigh, priceLow, chart);
-            var up = candle.Close >= candle.Open;
-            var color = up ? Color.FromArgb(235, 40, 170, 100) : Color.FromArgb(235, 225, 70, 78);
-
-            using var pen = new Pen(color, 1.5f);
-            using var brush = new SolidBrush(Color.FromArgb(up ? 210 : 235, color));
-            graphics.DrawLine(pen, x, highY, x, lowY);
-            var body = Rectangle.FromLTRB(x - bodyHalf, Math.Min(openY, closeY), x + bodyHalf, Math.Max(openY, closeY));
-            if (body.Height < 2)
-                body.Height = 2;
-            graphics.FillRectangle(brush, body);
-            graphics.DrawRectangle(pen, body);
-
-        }
-    }
-
-    private static void DrawFootprintApproximation(Graphics graphics, Rectangle chart, CandleSnapshot candle, int x, int bodyHalf, decimal priceLow, decimal priceHigh)
-    {
-        if (candle.PriceLevels.Count == 0)
-            return;
-
-        using var font = new Font("Consolas", 7, FontStyle.Regular);
-        var leftX = x - bodyHalf - 42;
-        var rightX = x + bodyHalf + 8;
-        foreach (var level in candle.PriceLevels)
-        {
-            var y = PriceToY(level.Price, priceHigh, priceLow, chart) - 5;
-            if (y < chart.Top || y > chart.Bottom - 10)
-                continue;
-
-            var deltaColor = level.Delta >= 0 ? Color.FromArgb(215, 76, 190, 118) : Color.FromArgb(215, 235, 88, 92);
-            using var bidBrush = new SolidBrush(Color.FromArgb(190, 235, 105, 105));
-            using var askBrush = new SolidBrush(Color.FromArgb(190, 85, 205, 135));
-            using var deltaBrush = new SolidBrush(deltaColor);
-            graphics.DrawString(((int)level.Bid).ToString(CultureInfo.InvariantCulture), font, bidBrush, leftX, y);
-            graphics.DrawString(((int)level.Ask).ToString(CultureInfo.InvariantCulture), font, askBrush, rightX, y);
-            graphics.DrawString(((int)level.Delta).ToString(CultureInfo.InvariantCulture), font, deltaBrush, x - 13, y + 8);
-        }
-    }
-
-    private static void DrawScreenshotTrade(Graphics graphics, Rectangle chart, ReplayTrade trade, decimal priceLow, decimal priceHigh, int firstBar, int lastBar, int signalBar, int tradeEndBar)
-    {
-        var x1 = BarToScreenshotX(signalBar, firstBar, lastBar, chart);
-        var exitBar = Math.Clamp(tradeEndBar, firstBar, lastBar);
-        var x2 = BarToScreenshotX(exitBar, firstBar, lastBar, chart);
-        var entryY = PriceToY(trade.EntryPrice, priceHigh, priceLow, chart);
-        var targetY = PriceToY(trade.TargetPrice, priceHigh, priceLow, chart);
-        var stopY = PriceToY(trade.StopPrice, priceHigh, priceLow, chart);
-
-        using var entryPen = new Pen(Color.FromArgb(245, 240, 240, 240), 2);
-        using var targetPen = new Pen(Color.FromArgb(230, 48, 190, 105), 2);
-        using var stopPen = new Pen(Color.FromArgb(230, 235, 76, 82), 2);
-        using var profitFill = new SolidBrush(Color.FromArgb(38, 45, 170, 95));
-        using var lossFill = new SolidBrush(Color.FromArgb(42, 215, 70, 80));
-        using var font = new Font("Segoe UI", 8, FontStyle.Bold);
-
-        graphics.FillRectangle(profitFill, Rectangle.FromLTRB(x1, Math.Min(entryY, targetY), x2, Math.Max(entryY, targetY)));
-        graphics.FillRectangle(lossFill, Rectangle.FromLTRB(x1, Math.Min(entryY, stopY), x2, Math.Max(entryY, stopY)));
-        graphics.DrawLine(entryPen, x1, entryY, x2, entryY);
-        graphics.DrawLine(targetPen, x1, targetY, x2, targetY);
-        graphics.DrawLine(stopPen, x1, stopY, x2, stopY);
-        DrawTextBadge(graphics, $"E {FormatPrice(trade.EntryPrice)}", font, Color.WhiteSmoke, x2 + 4, entryY - 12);
-        DrawTextBadge(graphics, $"TP {FormatPrice(trade.TargetPrice)}", font, Color.FromArgb(70, 220, 130), x2 + 4, targetY - 12);
-        DrawTextBadge(graphics, $"SL {FormatPrice(trade.StopPrice)}", font, Color.FromArgb(245, 100, 100), x2 + 4, stopY - 12);
-    }
-
-    private static void DrawTextBadge(Graphics graphics, string text, Font font, Color color, int x, int y)
-    {
-        var size = graphics.MeasureString(text, font);
-        var rect = new Rectangle(x, y, (int)Math.Ceiling(size.Width) + 8, (int)Math.Ceiling(size.Height) + 4);
-        using var fill = new SolidBrush(Color.FromArgb(190, 18, 21, 26));
-        using var border = new Pen(Color.FromArgb(160, color), 1);
-        using var brush = new SolidBrush(color);
-        graphics.FillRectangle(fill, rect);
-        graphics.DrawRectangle(border, rect);
-        graphics.DrawString(text, font, brush, x + 4, y + 2);
-    }
-
-    private static Color SafeColorFromArgb(int argb, Color fallback)
-    {
-        try
-        {
-            var color = Color.FromArgb(argb);
-            return color.A == 0 ? fallback : color;
-        }
-        catch
-        {
-            return fallback;
-        }
-    }
-
-    private static void IncludeTradePrices(ReplayTrade trade, ref decimal priceLow, ref decimal priceHigh)
-    {
-        priceLow = Math.Min(priceLow, Math.Min(trade.EntryPrice, Math.Min(trade.StopPrice, trade.TargetPrice)));
-        priceHigh = Math.Max(priceHigh, Math.Max(trade.EntryPrice, Math.Max(trade.StopPrice, trade.TargetPrice)));
-    }
-
-    private static bool PriceRangesOverlap(decimal lowA, decimal highA, decimal lowB, decimal highB)
-    {
-        return highA >= lowB && lowA <= highB;
-    }
-
-    private static int BarToScreenshotX(int bar, int firstBar, int lastBar, Rectangle chart)
-    {
-        var count = Math.Max(1, lastBar - firstBar + 1);
-        var index = Math.Clamp(bar - firstBar, 0, count - 1);
-        return chart.Left + (int)Math.Round((index + 0.5) * chart.Width / count);
-    }
-
-    private static string SanitizeFilePart(string value)
-    {
-        var invalid = Path.GetInvalidFileNameChars();
-        var chars = value.Select(ch => invalid.Contains(ch) ? '_' : ch).ToArray();
-        return new string(chars);
+        return ReplayTradeCsv.ReadFromFile(
+            path,
+            ResolveBar,
+            () => string.IsNullOrWhiteSpace(TimeZoneLabel) ? "UTC+8" : TimeZoneLabel.Trim());
     }
 
     private void ProbeF12Api()
@@ -3004,92 +1544,6 @@ public class ReplayTradeJournalIndicator : Indicator
         AppendEnumerableProperty(sb, drawingObjects, "HorizontalLines", maxItems: 80);
         AppendEnumerableProperty(sb, drawingObjects, "HorizontalChannels", maxItems: 80);
         sb.AppendLine();
-    }
-
-    private List<DrawingChannelSnapshot> LoadDrawingChannels()
-    {
-        var drawingObjects = ChartInfo?.DrawingObjectsListInfo;
-        if (drawingObjects is null)
-            return new List<DrawingChannelSnapshot>();
-
-        var value = TryReadMemberValue(drawingObjects, "HorizontalChannels");
-        if (value is not IEnumerable enumerable)
-            return new List<DrawingChannelSnapshot>();
-
-        var channels = new List<DrawingChannelSnapshot>();
-        foreach (var item in enumerable)
-        {
-            if (item is null)
-                continue;
-
-            var firstPrice = TryReadDecimal(item, "FirstPrice");
-            var secondPrice = TryReadDecimal(item, "SecondPrice");
-            if (!firstPrice.HasValue || !secondPrice.HasValue)
-                continue;
-
-            channels.Add(new DrawingChannelSnapshot
-            {
-                FirstPrice = firstPrice.Value,
-                SecondPrice = secondPrice.Value,
-                LineColor = TryReadColor(TryReadMemberValue(item, "Pen"), "Color") ?? Color.FromArgb(230, 96, 96, 255),
-                BackgroundColor = TryReadColor(item, "Background") ?? Color.FromArgb(48, 96, 96, 255),
-                Annotation = TryReadAnnotation(item)
-            });
-        }
-
-        return channels;
-    }
-
-    private List<BigTradeLineSnapshot> LoadBigTradeLines()
-    {
-        var path = BigTradeLinesStorePath();
-        if (!File.Exists(path))
-            return new List<BigTradeLineSnapshot>();
-
-        try
-        {
-            var state = JsonSerializer.Deserialize<BigTradeLinesStoreState>(File.ReadAllText(path), JsonOptions);
-            var instrument = InstrumentKey();
-            return state?.Lines
-                .Where(x => x.Instrument == instrument)
-                .Where(x => !x.Hidden)
-                .Where(x => IsDirectionalBigTradeMode(x.Mode))
-                .Select(NormalizeBigTradeLine)
-                .ToList() ?? new List<BigTradeLineSnapshot>();
-        }
-        catch
-        {
-            return new List<BigTradeLineSnapshot>();
-        }
-    }
-
-    private bool IsVisibleBigTradeLine(BigTradeLineSnapshot line, int firstBar, int lastBar, DateTime firstTime, DateTime lastTime, decimal visibleLow, decimal visibleHigh)
-    {
-        if (line.Price < visibleLow || line.Price > visibleHigh)
-            return false;
-
-        if (line.BarTime > lastTime)
-            return false;
-
-        line.SourceBar = line.BarTime <= firstTime
-            ? firstBar
-            : Math.Clamp(ResolveBar(line.BarTime), firstBar, lastBar);
-
-        return line.SourceBar <= lastBar;
-    }
-
-    private static bool IsDirectionalBigTradeMode(string mode)
-    {
-        return mode.Equals("Buy", StringComparison.OrdinalIgnoreCase) ||
-               mode.Equals("Sell", StringComparison.OrdinalIgnoreCase);
-    }
-
-    private static BigTradeLineSnapshot NormalizeBigTradeLine(BigTradeLineSnapshot line)
-    {
-        if (line.ColorArgb == 0)
-            line.ColorArgb = Color.FromArgb(255, 25, 118, 210).ToArgb();
-
-        return line;
     }
 
     private static object? TryReadMemberValue(object owner, string memberName)
@@ -3533,310 +1987,7 @@ public class ReplayTradeJournalIndicator : Indicator
 
     private string BuildCsv(IEnumerable<ReplayTrade> trades)
     {
-        var sb = new StringBuilder();
-        sb.AppendLine(string.Join(",", CsvHeaders().Select(EscapeCsv)));
-
-        foreach (var trade in trades)
-            sb.AppendLine(string.Join(",", CsvFields(trade).Select(EscapeCsv)));
-
-        return sb.ToString();
-    }
-
-    private static IReadOnlyList<string> CsvHeaders()
-    {
-        return new[]
-        {
-            "date",
-            "symbol",
-            "strategy",
-            "category",
-            "result",
-            "pnl",
-            "lots",
-            "pnlMoney",
-            "entryPrice",
-            "exitPrice",
-            "\u76d8\u4e2d\u6700\u5927\u6d6e\u76c8\u4ef7\u683c",
-            "\u76d8\u4e2d\u6700\u5927\u6d6e\u4e8f\u4ef7\u683c",
-            "\u76d8\u4e2d\u6700\u5927\u6d6e\u76c8\u91d1\u989d",
-            "\u76d8\u4e2d\u6700\u5927\u6d6e\u4e8f\u91d1\u989d",
-            "timezone",
-            "entryTime",
-            "exitTime",
-            "score",
-            "\u5907\u6ce81",
-            "\u5907\u6ce82",
-            "\u5907\u6ce83",
-            "replayTradeId",
-            "replayInstrument",
-            "replayTimeFrame",
-            "replaySide",
-            "replayMode",
-            "replayResult",
-            "replaySignalTime",
-            "replayEntryTime",
-            "replayExitTime",
-            "replayEntryPrice",
-            "replayStopPrice",
-            "replayTargetPrice",
-            "replayExitPrice",
-            "replayRiskPoints",
-            "replayRewardRiskRatio",
-            "replayTargetMode",
-            "replayLots",
-            "replayPointValue",
-            "replayRMultiple",
-            "replayMaxFavorablePoints",
-            "replayMaxAdversePoints",
-            "replayMaxFavorableMoney",
-            "replayMaxAdverseMoney",
-            "replayTimeZone",
-            "replayCreatedAt",
-            "replayNote1",
-            "replayNote2",
-            "replayNote3"
-        };
-    }
-
-    private IReadOnlyList<string> CsvFields(ReplayTrade trade)
-    {
-        var entryTime = trade.EntryTime ?? trade.SignalTime;
-        var date = entryTime.ToString("yyyy/M/d", CultureInfo.InvariantCulture);
-        var exitTime = trade.ExitTime?.ToString("H:mm", CultureInfo.InvariantCulture) ?? string.Empty;
-        var exitPrice = trade.ExitPrice?.ToString("0.########", CultureInfo.InvariantCulture) ?? string.Empty;
-
-        return new[]
-        {
-            date,
-            trade.Instrument,
-            string.Empty,
-            SideLabel(trade.Side),
-            ResultExportLabel(trade.Result),
-            trade.RMultiple.ToString("0.########", CultureInfo.InvariantCulture),
-            trade.Lots.ToString(CultureInfo.InvariantCulture),
-            trade.PnlMoney.ToString("0.########", CultureInfo.InvariantCulture),
-            trade.EntryPrice.ToString("0.########", CultureInfo.InvariantCulture),
-            exitPrice,
-            trade.MaxFavorablePoints.ToString("0.########", CultureInfo.InvariantCulture),
-            trade.MaxAdversePoints.ToString("0.########", CultureInfo.InvariantCulture),
-            trade.MaxFavorableMoney.ToString("0.########", CultureInfo.InvariantCulture),
-            trade.MaxAdverseMoney.ToString("0.########", CultureInfo.InvariantCulture),
-            trade.TimeZone,
-            entryTime.ToString("H:mm", CultureInfo.InvariantCulture),
-            exitTime,
-            string.Empty,
-            trade.Note1 ?? string.Empty,
-            trade.Note2 ?? string.Empty,
-            trade.Note3 ?? string.Empty,
-            trade.Id,
-            trade.Instrument,
-            trade.TimeFrame,
-            trade.Side.ToString(),
-            trade.Mode.ToString(),
-            trade.Result.ToString(),
-            FormatReplayDateTime(trade.SignalTime),
-            FormatReplayDateTime(trade.EntryTime),
-            FormatReplayDateTime(trade.ExitTime),
-            trade.EntryPrice.ToString("0.########", CultureInfo.InvariantCulture),
-            trade.StopPrice.ToString("0.########", CultureInfo.InvariantCulture),
-            trade.TargetPrice.ToString("0.########", CultureInfo.InvariantCulture),
-            trade.ExitPrice?.ToString("0.########", CultureInfo.InvariantCulture) ?? string.Empty,
-            trade.RiskPoints.ToString("0.########", CultureInfo.InvariantCulture),
-            trade.RewardRiskRatio.ToString("0.########", CultureInfo.InvariantCulture),
-            trade.TargetMode.ToString(),
-            trade.Lots.ToString(CultureInfo.InvariantCulture),
-            trade.PointValue.ToString("0.########", CultureInfo.InvariantCulture),
-            trade.RMultiple.ToString("0.########", CultureInfo.InvariantCulture),
-            trade.MaxFavorablePoints.ToString("0.########", CultureInfo.InvariantCulture),
-            trade.MaxAdversePoints.ToString("0.########", CultureInfo.InvariantCulture),
-            trade.MaxFavorableMoney.ToString("0.########", CultureInfo.InvariantCulture),
-            trade.MaxAdverseMoney.ToString("0.########", CultureInfo.InvariantCulture),
-            trade.TimeZone,
-            FormatReplayDateTime(trade.CreatedAt),
-            trade.Note1 ?? string.Empty,
-            trade.Note2 ?? string.Empty,
-            trade.Note3 ?? string.Empty
-        };
-    }
-
-    private static string FormatReplayDateTime(DateTime? value)
-    {
-        return value?.ToString("O", CultureInfo.InvariantCulture) ?? string.Empty;
-    }
-
-    private void ExportXlsxWithScreenshots(string csvPath, IReadOnlyList<ReplayTrade> trades, IReadOnlyDictionary<string, (string Overview, string Detail, string Footprint)> screenshots)
-    {
-        var xlsxPath = Path.ChangeExtension(csvPath, ".xlsx");
-        if (File.Exists(xlsxPath))
-            File.Delete(xlsxPath);
-
-        using var archive = ZipFile.Open(xlsxPath, ZipArchiveMode.Create);
-        var xlsxScreenshots = screenshots
-            .Where(x => File.Exists(x.Value.Overview) && File.Exists(x.Value.Detail) && File.Exists(x.Value.Footprint))
-            .ToDictionary(x => x.Key, x => x.Value, StringComparer.Ordinal);
-
-        AddZipEntry(archive, "[Content_Types].xml", BuildContentTypesXml(trades, xlsxScreenshots));
-        AddZipEntry(archive, "_rels/.rels", "<?xml version=\"1.0\" encoding=\"UTF-8\"?><Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"><Relationship Id=\"rId1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument\" Target=\"xl/workbook.xml\"/></Relationships>");
-        AddZipEntry(archive, "xl/workbook.xml", "<?xml version=\"1.0\" encoding=\"UTF-8\"?><workbook xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\" xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\"><sheets><sheet name=\"trades\" sheetId=\"1\" r:id=\"rId1\"/></sheets></workbook>");
-        AddZipEntry(archive, "xl/_rels/workbook.xml.rels", "<?xml version=\"1.0\" encoding=\"UTF-8\"?><Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"><Relationship Id=\"rId1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet\" Target=\"worksheets/sheet1.xml\"/></Relationships>");
-        AddZipEntry(archive, "xl/worksheets/sheet1.xml", BuildWorksheetXml(trades, xlsxScreenshots));
-        AddZipEntry(archive, "xl/worksheets/_rels/sheet1.xml.rels", "<?xml version=\"1.0\" encoding=\"UTF-8\"?><Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"><Relationship Id=\"rId1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/drawing\" Target=\"../drawings/drawing1.xml\"/></Relationships>");
-        AddZipEntry(archive, "xl/drawings/drawing1.xml", BuildDrawingXml(trades, xlsxScreenshots));
-        AddZipEntry(archive, "xl/drawings/_rels/drawing1.xml.rels", BuildDrawingRelsXml(trades, xlsxScreenshots));
-
-        var imageIndex = 1;
-        foreach (var trade in trades)
-        {
-            if (!xlsxScreenshots.TryGetValue(trade.Id, out var paths))
-                continue;
-
-            AddImageEntry(archive, paths.Overview, imageIndex++);
-            AddImageEntry(archive, paths.Detail, imageIndex++);
-            AddImageEntry(archive, paths.Footprint, imageIndex++);
-        }
-    }
-
-    private static void AddZipEntry(ZipArchive archive, string path, string content)
-    {
-        var entry = archive.CreateEntry(path, CompressionLevel.Optimal);
-        using var stream = entry.Open();
-        using var writer = new StreamWriter(stream, new UTF8Encoding(false));
-        writer.Write(content);
-    }
-
-    private static void AddImageEntry(ZipArchive archive, string path, int imageIndex)
-    {
-        if (!File.Exists(path))
-            return;
-
-        var entry = archive.CreateEntry($"xl/media/image{imageIndex}.png", CompressionLevel.Optimal);
-        using var input = File.OpenRead(path);
-        using var output = entry.Open();
-        input.CopyTo(output);
-    }
-
-    private static string BuildContentTypesXml(IReadOnlyList<ReplayTrade> trades, IReadOnlyDictionary<string, (string Overview, string Detail, string Footprint)> screenshots)
-    {
-        var hasImages = screenshots.Count > 0 && trades.Any(x => screenshots.ContainsKey(x.Id));
-        return "<?xml version=\"1.0\" encoding=\"UTF-8\"?>" +
-               "<Types xmlns=\"http://schemas.openxmlformats.org/package/2006/content-types\">" +
-               "<Default Extension=\"rels\" ContentType=\"application/vnd.openxmlformats-package.relationships+xml\"/>" +
-               "<Default Extension=\"xml\" ContentType=\"application/xml\"/>" +
-               (hasImages ? "<Default Extension=\"png\" ContentType=\"image/png\"/>" : string.Empty) +
-               "<Override PartName=\"/xl/workbook.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml\"/>" +
-               "<Override PartName=\"/xl/worksheets/sheet1.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml\"/>" +
-               "<Override PartName=\"/xl/drawings/drawing1.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.drawing+xml\"/>" +
-               "</Types>";
-    }
-
-    private string BuildWorksheetXml(IReadOnlyList<ReplayTrade> trades, IReadOnlyDictionary<string, (string Overview, string Detail, string Footprint)> screenshots)
-    {
-        var headers = CsvHeaders().ToList();
-        var sb = new StringBuilder();
-        sb.Append("<?xml version=\"1.0\" encoding=\"UTF-8\"?>");
-        sb.Append("<worksheet xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\" xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\">");
-        sb.Append("<cols>");
-        for (var i = 1; i <= headers.Count - 3; i++)
-            sb.Append($"<col min=\"{i}\" max=\"{i}\" width=\"14\" customWidth=\"1\"/>");
-        sb.Append("<col min=\"22\" max=\"24\" width=\"32\" customWidth=\"1\"/>");
-        sb.Append("</cols><sheetData>");
-        AppendXlsxRow(sb, 1, headers);
-
-        for (var i = 0; i < trades.Count; i++)
-        {
-            var values = CsvFields(trades[i]);
-            AppendXlsxRow(sb, i + 2, values);
-        }
-
-        sb.Append("</sheetData><drawing r:id=\"rId1\"/></worksheet>");
-        return sb.ToString();
-    }
-
-    private static void AppendXlsxRow(StringBuilder sb, int rowIndex, IReadOnlyList<string> values)
-    {
-        var height = rowIndex == 1 ? 18 : 96;
-        sb.Append($"<row r=\"{rowIndex}\" ht=\"{height}\" customHeight=\"1\">");
-        for (var i = 0; i < values.Count; i++)
-            sb.Append($"<c r=\"{ColumnName(i + 1)}{rowIndex}\" t=\"inlineStr\"><is><t>{EscapeXml(values[i])}</t></is></c>");
-
-        sb.Append("</row>");
-    }
-
-    private static string BuildDrawingXml(IReadOnlyList<ReplayTrade> trades, IReadOnlyDictionary<string, (string Overview, string Detail, string Footprint)> screenshots)
-    {
-        var sb = new StringBuilder();
-        sb.Append("<?xml version=\"1.0\" encoding=\"UTF-8\"?>");
-        sb.Append("<xdr:wsDr xmlns:xdr=\"http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing\" xmlns:a=\"http://schemas.openxmlformats.org/drawingml/2006/main\" xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\">");
-        var imageIndex = 1;
-        for (var i = 0; i < trades.Count; i++)
-        {
-            if (!screenshots.ContainsKey(trades[i].Id))
-                continue;
-
-            AppendPictureAnchor(sb, row: i + 1, column: 21, imageIndex, $"overview-{i + 1}");
-            imageIndex++;
-            AppendPictureAnchor(sb, row: i + 1, column: 22, imageIndex, $"detail-{i + 1}");
-            imageIndex++;
-            AppendPictureAnchor(sb, row: i + 1, column: 23, imageIndex, $"footprint-{i + 1}");
-            imageIndex++;
-        }
-
-        sb.Append("</xdr:wsDr>");
-        return sb.ToString();
-    }
-
-    private static void AppendPictureAnchor(StringBuilder sb, int row, int column, int imageIndex, string name)
-    {
-        sb.Append("<xdr:twoCellAnchor editAs=\"oneCell\">");
-        sb.Append($"<xdr:from><xdr:col>{column}</xdr:col><xdr:colOff>0</xdr:colOff><xdr:row>{row}</xdr:row><xdr:rowOff>0</xdr:rowOff></xdr:from>");
-        sb.Append($"<xdr:to><xdr:col>{column + 1}</xdr:col><xdr:colOff>0</xdr:colOff><xdr:row>{row + 1}</xdr:row><xdr:rowOff>0</xdr:rowOff></xdr:to>");
-        sb.Append($"<xdr:pic><xdr:nvPicPr><xdr:cNvPr id=\"{imageIndex}\" name=\"{EscapeXml(name)}\"/><xdr:cNvPicPr/></xdr:nvPicPr><xdr:blipFill><a:blip r:embed=\"rId{imageIndex}\"/><a:stretch><a:fillRect/></a:stretch></xdr:blipFill><xdr:spPr><a:prstGeom prst=\"rect\"><a:avLst/></a:prstGeom></xdr:spPr></xdr:pic>");
-        sb.Append("<xdr:clientData/></xdr:twoCellAnchor>");
-    }
-
-    private static string BuildDrawingRelsXml(IReadOnlyList<ReplayTrade> trades, IReadOnlyDictionary<string, (string Overview, string Detail, string Footprint)> screenshots)
-    {
-        var sb = new StringBuilder();
-        sb.Append("<?xml version=\"1.0\" encoding=\"UTF-8\"?><Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">");
-        var imageIndex = 1;
-        foreach (var trade in trades)
-        {
-            if (!screenshots.ContainsKey(trade.Id))
-                continue;
-
-            sb.Append($"<Relationship Id=\"rId{imageIndex}\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/image\" Target=\"../media/image{imageIndex}.png\"/>");
-            imageIndex++;
-            sb.Append($"<Relationship Id=\"rId{imageIndex}\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/image\" Target=\"../media/image{imageIndex}.png\"/>");
-            imageIndex++;
-            sb.Append($"<Relationship Id=\"rId{imageIndex}\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/image\" Target=\"../media/image{imageIndex}.png\"/>");
-            imageIndex++;
-        }
-
-        sb.Append("</Relationships>");
-        return sb.ToString();
-    }
-
-    private static string ColumnName(int column)
-    {
-        var name = string.Empty;
-        while (column > 0)
-        {
-            column--;
-            name = (char)('A' + column % 26) + name;
-            column /= 26;
-        }
-
-        return name;
-    }
-
-    private static string EscapeXml(string value)
-    {
-        return value
-            .Replace("&", "&amp;")
-            .Replace("<", "&lt;")
-            .Replace(">", "&gt;")
-            .Replace("\"", "&quot;")
-            .Replace("'", "&apos;");
+        return ReplayTradeCsv.Build(trades);
     }
 
     private int GetSignalBar()
@@ -3891,11 +2042,6 @@ public class ReplayTradeJournalIndicator : Indicator
         return false;
     }
 
-    private int ResolveBarForScreenshot(DateTime time, int fallbackBar)
-    {
-        return TryResolveExactBar(time, out var bar) ? bar : fallbackBar;
-    }
-
     private string StorePath()
     {
         var dataPath = PlatformSettings?.DataPath;
@@ -3904,16 +2050,6 @@ public class ReplayTradeJournalIndicator : Indicator
             : Path.Combine(dataPath, "ReplayTradeJournal");
 
         return Path.Combine(root, "trades.json");
-    }
-
-    private string BigTradeLinesStorePath()
-    {
-        var dataPath = PlatformSettings?.DataPath;
-        var root = string.IsNullOrWhiteSpace(dataPath)
-            ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "ATAS", "BigTradeLines")
-            : Path.Combine(dataPath, "BigTradeLines");
-
-        return Path.Combine(root, "lines.json");
     }
 
     private string ExportPath()
@@ -4087,145 +2223,35 @@ public class ReplayTradeJournalIndicator : Indicator
         _ => "open"
     };
 
-    private static string ResultExportLabel(TradeResult result) => result switch
+    private static IReadOnlyList<string> FormatDisplayLines(ReplayTrade trade)
     {
-        TradeResult.Win => "win",
-        TradeResult.Loss => "loss",
-        TradeResult.NoFill => "no_fill",
-        _ => "open"
-    };
+        var lines = new List<string>();
+        var tags = TradeTags.Normalize(trade.Tags);
+        if (tags.Count > 0)
+            lines.Add(TruncateDisplayLine($"[{string.Join(", ", tags)}]"));
 
-    private static string FormatDisplayNote(ReplayTrade trade)
-    {
-        var note = string.Join(" | ", new[] { trade.Note1, trade.Note2, trade.Note3 }
-            .Where(x => !string.IsNullOrWhiteSpace(x))
-            .Select(x => x.Trim()));
-
-        return note.Length <= 80
-            ? note
-            : note[..80] + "...";
-    }
-
-    private static string FormatFullNote(ReplayTrade trade)
-    {
-        return string.Join(" | ", new[] { trade.Note1, trade.Note2, trade.Note3 }
-            .Where(x => !string.IsNullOrWhiteSpace(x))
-            .Select(x => x.Trim()));
-    }
-
-    private static string FormatAtasDateTime(DateTime value)
-    {
-        return value.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture);
-    }
-
-    private static decimal CalculateSharpe(IReadOnlyList<decimal> values)
-    {
-        if (values.Count < 2)
-            return 0;
-
-        var average = values.Average();
-        var variance = values.Sum(x => (x - average) * (x - average)) / values.Count;
-        if (variance <= 0)
-            return 0;
-
-        var stdDev = (decimal)Math.Sqrt((double)variance);
-        return stdDev == 0 ? 0 : RoundDisplay(average / stdDev * (decimal)Math.Sqrt(252));
-    }
-
-    private static string FormatDuration(IReadOnlyList<ReplayTrade> trades)
-    {
-        var durations = trades
-            .Where(x => x.EntryTime.HasValue && x.ExitTime.HasValue)
-            .Select(x => x.ExitTime!.Value - x.EntryTime!.Value)
-            .Where(x => x.Ticks >= 0)
-            .ToList();
-
-        if (durations.Count == 0)
-            return string.Empty;
-
-        var averageTicks = (long)durations.Average(x => x.Ticks);
-        var average = TimeSpan.FromTicks(averageTicks);
-        if (average.TotalHours >= 1)
-            return $"{(int)average.TotalHours}h {average.Minutes}m";
-
-        if (average.TotalMinutes >= 1)
-            return $"{(int)average.TotalMinutes}m";
-
-        return $"{Math.Max(1, (int)Math.Round(average.TotalSeconds))}s";
-    }
-
-    private static int MaxConsecutive(IReadOnlyList<ReplayTrade> trades, Func<ReplayTrade, bool> predicate)
-    {
-        var best = 0;
-        var current = 0;
-        foreach (var trade in trades)
+        foreach (var note in new[] { trade.Note1, trade.Note2, trade.Note3 })
         {
-            if (predicate(trade))
-            {
-                current++;
-                best = Math.Max(best, current);
-            }
-            else
-            {
-                current = 0;
-            }
+            var line = SingleLine(note);
+            if (!string.IsNullOrWhiteSpace(line))
+                lines.Add(TruncateDisplayLine(line));
         }
 
-        return best;
+        return lines;
     }
 
-    private static IReadOnlyDictionary<int, double> AtasStatisticsColumnWidths()
+    private static string SingleLine(string? value)
     {
-        return new Dictionary<int, double>
-        {
-            [1] = 14,
-            [2] = 18,
-            [3] = 18,
-            [4] = 18
-        };
+        return string.IsNullOrWhiteSpace(value)
+            ? string.Empty
+            : value.Replace("\r", " ").Replace("\n", " ").Trim();
     }
 
-    private static IReadOnlyDictionary<int, double> AtasLogColumnWidths()
+    private static string TruncateDisplayLine(string value)
     {
-        return new Dictionary<int, double>
-        {
-            [1] = 12,
-            [2] = 20,
-            [3] = 19,
-            [4] = 10,
-            [5] = 8,
-            [6] = 19,
-            [7] = 10,
-            [8] = 8,
-            [9] = 10,
-            [10] = 12,
-            [11] = 10,
-            [12] = 24
-        };
-    }
-
-    private static IReadOnlyDictionary<int, double> AtasExecutionColumnWidths()
-    {
-        return new Dictionary<int, double>
-        {
-            [1] = 12,
-            [2] = 20,
-            [3] = 19,
-            [4] = 14,
-            [5] = 8,
-            [6] = 10,
-            [7] = 8,
-            [8] = 8,
-            [9] = 8
-        };
-    }
-
-    private static string EscapeCsv(string value)
-    {
-        if (!value.Contains(',') && !value.Contains('"') && !value.Contains('\n') && !value.Contains('\r'))
-            return value;
-
-        return "\"" + value.Replace("\"", "\"\"") + "\"";
+        return value.Length <= 80
+            ? value
+            : value[..80] + "...";
     }
 
     private static string FormatPrice(decimal price) => price.ToString("0.########", CultureInfo.InvariantCulture);

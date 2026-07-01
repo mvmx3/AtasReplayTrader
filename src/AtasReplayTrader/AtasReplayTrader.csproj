@@ -10,6 +10,10 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <Compile Include="..\AtasReplayTrader.Core\**\*.cs"
+             Exclude="..\AtasReplayTrader.Core\bin\**;..\AtasReplayTrader.Core\obj\**"
+             LinkBase="Core" />
+
     <Reference Include="ATAS.Indicators">
       <HintPath>C:\Program Files (x86)\ATAS Platform\ATAS.Indicators.dll</HintPath>
       <Private>false</Private>
