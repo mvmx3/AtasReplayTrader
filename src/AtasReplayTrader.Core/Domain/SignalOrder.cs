@@ -32,6 +32,16 @@ public sealed class SignalOrder
     public decimal? ExpectedPnlTicks { get; set; }
     public decimal? PnlMoney { get; set; }
     public decimal? ExpectedRMultiple { get; set; }
+    public string AtasStatus { get; set; } = string.Empty;
+    public DateTime? AtasEntryTime { get; set; }
+    public DateTime? AtasExitTime { get; set; }
+    public string AtasExitReason { get; set; } = string.Empty;
+    public decimal? AtasExitPrice { get; set; }
+    public decimal? AtasPnlTicks { get; set; }
+    public decimal? AtasRMultiple { get; set; }
+    public decimal? AtasPnlMoney { get; set; }
+    public string ResultMatch { get; set; } = string.Empty;
+    public string MismatchReason { get; set; } = string.Empty;
     public decimal? RiskTicks { get; set; }
     public decimal? TargetR { get; set; }
     public string ZoneId { get; set; } = string.Empty;

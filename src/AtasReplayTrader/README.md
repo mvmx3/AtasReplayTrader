@@ -192,8 +192,8 @@ backtest-trades-before-import-yyyyMMdd-HHmmss.csv
 信号相关按钮放在工具栏第三行：
 
 - `Signal`：导入研究端信号 CSV
-- `Signal CSV`：导出当前图表已导入并按 tick 处理后的信号 CSV
-- `Signal ATAS`：把已完成的 historical signals 导出为接近 ATAS 统计格式的工作簿
+- `Signal CSV`：导出当前图表已导入的信号，并附加 ATAS K 线重算结果和对比结论
+- `Signal ATAS`：把 ATAS 重算后已完成的 historical signals 导出为接近 ATAS 统计格式的工作簿
 
 信号 CSV 字段：
 
@@ -218,7 +218,13 @@ Phase 1 只画图，不提交订单。信号会以挂单区间显示在图上，
 atas-signals-yyyyMMdd-HHmmss.csv
 ```
 
-该 CSV 保留 `atas-signal-v1` 字段，并追加兼容列 `pnlMoney`，可直接用于读取 `pnlMoney` 列的分析脚本。
+该 CSV 保留 `atas-signal-v1` 字段，并追加 ATAS 重算列：
+
+```text
+atas_status,atas_entry_time,atas_exit_time,atas_exit_reason,atas_exit_price,atas_pnl_ticks,atas_r_multiple,atas_pnlMoney,result_match,mismatch_reason
+```
+
+其中 `pnlMoney` 也会写入 ATAS 重算后的盈亏金额，可直接用于读取 `pnlMoney` 列的分析脚本。`result_match` 用于判断外部 expected 结果和 ATAS 重算结果是否一致；不一致时 `mismatch_reason` 会说明差异。
 
 `Signal ATAS` 会写出：
 

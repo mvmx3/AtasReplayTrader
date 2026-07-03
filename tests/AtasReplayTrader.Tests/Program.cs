@@ -305,6 +305,16 @@ static void SignalCsvBuildsAtasSignalV1()
         ExpectedPnlTicks = -35m,
         PnlMoney = -350m,
         ExpectedRMultiple = -1m,
+        AtasStatus = "loss",
+        AtasEntryTime = new DateTime(2025, 6, 3, 9, 15, 0),
+        AtasExitTime = new DateTime(2025, 6, 3, 9, 30, 0),
+        AtasExitReason = "stop",
+        AtasExitPrice = 3396.5m,
+        AtasPnlTicks = -35m,
+        AtasRMultiple = -1m,
+        AtasPnlMoney = -350m,
+        ResultMatch = "match",
+        MismatchReason = string.Empty,
         RiskTicks = 35m,
         TargetR = 2.5m,
         ZoneId = "351",
@@ -329,6 +339,15 @@ static void SignalCsvBuildsAtasSignalV1()
     AssertEqual(new DateTime(2025, 6, 3, 9, 0, 0), restored[0].SignalTime);
     AssertEqual(signal.Params, restored[0].Params);
     AssertEqual(-350m, restored[0].PnlMoney);
+    AssertEqual("loss", restored[0].AtasStatus);
+    AssertEqual(new DateTime(2025, 6, 3, 9, 15, 0), restored[0].AtasEntryTime);
+    AssertEqual(new DateTime(2025, 6, 3, 9, 30, 0), restored[0].AtasExitTime);
+    AssertEqual("stop", restored[0].AtasExitReason);
+    AssertEqual(3396.5m, restored[0].AtasExitPrice);
+    AssertEqual(-35m, restored[0].AtasPnlTicks);
+    AssertEqual(-1m, restored[0].AtasRMultiple);
+    AssertEqual(-350m, restored[0].AtasPnlMoney);
+    AssertEqual("match", restored[0].ResultMatch);
     AssertEqual(signal.SameBarEntry, restored[0].SameBarEntry);
 }
 

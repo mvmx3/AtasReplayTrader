@@ -120,6 +120,16 @@ public static class SignalOrderCsv
                 ExpectedPnlTicks = ParseOptionalDecimal(Field(row, headerByName, "expected_pnl_ticks"), "expected_pnl_ticks", rowIndex),
                 PnlMoney = ParseOptionalDecimal(Field(row, headerByName, "pnlMoney"), "pnlMoney", rowIndex),
                 ExpectedRMultiple = ParseOptionalDecimal(Field(row, headerByName, "expected_r_multiple"), "expected_r_multiple", rowIndex),
+                AtasStatus = Field(row, headerByName, "atas_status").Trim(),
+                AtasEntryTime = ParseOptionalDateTime(Field(row, headerByName, "atas_entry_time"), "atas_entry_time", rowIndex),
+                AtasExitTime = ParseOptionalDateTime(Field(row, headerByName, "atas_exit_time"), "atas_exit_time", rowIndex),
+                AtasExitReason = Field(row, headerByName, "atas_exit_reason").Trim(),
+                AtasExitPrice = ParseOptionalDecimal(Field(row, headerByName, "atas_exit_price"), "atas_exit_price", rowIndex),
+                AtasPnlTicks = ParseOptionalDecimal(Field(row, headerByName, "atas_pnl_ticks"), "atas_pnl_ticks", rowIndex),
+                AtasRMultiple = ParseOptionalDecimal(Field(row, headerByName, "atas_r_multiple"), "atas_r_multiple", rowIndex),
+                AtasPnlMoney = ParseOptionalDecimal(Field(row, headerByName, "atas_pnlMoney"), "atas_pnlMoney", rowIndex),
+                ResultMatch = Field(row, headerByName, "result_match").Trim(),
+                MismatchReason = Field(row, headerByName, "mismatch_reason").Trim(),
                 RiskTicks = ParseOptionalDecimal(Field(row, headerByName, "risk_ticks"), "risk_ticks", rowIndex),
                 TargetR = ParseOptionalDecimal(Field(row, headerByName, "target_r"), "target_r", rowIndex),
                 ZoneId = Field(row, headerByName, "zone_id").Trim(),
@@ -173,6 +183,16 @@ public static class SignalOrderCsv
             "expected_pnl_ticks",
             "pnlMoney",
             "expected_r_multiple",
+            "atas_status",
+            "atas_entry_time",
+            "atas_exit_time",
+            "atas_exit_reason",
+            "atas_exit_price",
+            "atas_pnl_ticks",
+            "atas_r_multiple",
+            "atas_pnlMoney",
+            "result_match",
+            "mismatch_reason",
             "risk_ticks",
             "target_r",
             "zone_id",
@@ -219,6 +239,16 @@ public static class SignalOrderCsv
             FormatOptionalDecimal(signal.ExpectedPnlTicks),
             FormatOptionalDecimal(signal.PnlMoney),
             FormatOptionalDecimal(signal.ExpectedRMultiple),
+            signal.AtasStatus,
+            FormatDateTime(signal.AtasEntryTime),
+            FormatDateTime(signal.AtasExitTime),
+            signal.AtasExitReason,
+            FormatOptionalDecimal(signal.AtasExitPrice),
+            FormatOptionalDecimal(signal.AtasPnlTicks),
+            FormatOptionalDecimal(signal.AtasRMultiple),
+            FormatOptionalDecimal(signal.AtasPnlMoney),
+            signal.ResultMatch,
+            signal.MismatchReason,
             FormatOptionalDecimal(signal.RiskTicks),
             FormatOptionalDecimal(signal.TargetR),
             signal.ZoneId,
@@ -450,6 +480,11 @@ public static class SignalOrderCsv
             ? value.Value
             : DateTime.SpecifyKind(value.Value, DateTimeKind.Utc);
         return utc.ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", CultureInfo.InvariantCulture);
+    }
+
+    private static string FormatDateTime(DateTime? value)
+    {
+        return value?.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture) ?? string.Empty;
     }
 
     private static string FormatDecimal(decimal value)

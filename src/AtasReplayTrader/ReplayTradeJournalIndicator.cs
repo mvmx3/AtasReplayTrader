@@ -43,6 +43,8 @@ public class ReplayTradeJournalIndicator : Indicator
         public decimal RiskPoints { get; init; }
     }
 
+    private readonly record struct SignalResultComparison(string ResultMatch, string MismatchReason);
+
     private static readonly object StoreSync = new();
     private const string UiFontFamily = "Microsoft YaHei UI";
 
@@ -642,7 +644,7 @@ public class ReplayTradeJournalIndicator : Indicator
         return false;
     }
 
-    private void EvaluateTrade(ReplayTrade trade, int scanStartBar)
+    private void EvaluateTrade(ReplayTrade trade, int scanStartBar, DateTime? orderExpireTime = null)
     {
         var signalBar = ResolveBar(trade.SignalTime);
         trade.SignalBar = signalBar;
@@ -674,6 +676,9 @@ public class ReplayTradeJournalIndicator : Indicator
                 if (candle is null)
                     continue;
 
+                if (orderExpireTime.HasValue && candle.Time > orderExpireTime.Value)
+                    break;
+
                 if (!IsEntryHit(trade, candle, signalCandle))
                     continue;
 
@@ -685,6 +690,7 @@ public class ReplayTradeJournalIndicator : Indicator
             if (entryBar < 0)
             {
                 trade.Result = TradeResult.NoFill;
+                trade.ExitTime = orderExpireTime;
                 trade.RMultiple = 0;
                 trade.PnlMoney = 0;
                 return;
@@ -1456,34 +1462,23 @@ public class ReplayTradeJournalIndicator : Indicator
         var rewardRiskRatio = riskPoints <= 0
             ? 0
             : RoundDisplay(Math.Abs(signal.TargetPrice - signal.EntryPrice) / riskPoints);
-        var result = SignalResult(signal);
-        var exitPrice = signal.ExpectedExitPrice;
-        var pnlMoney = CalculateSignalPnlMoney(signal) ?? 0;
-
-        return new ReplayTrade
+        var trade = new ReplayTrade
         {
             Id = $"signal:{signal.SignalId}",
             Instrument = signal.Symbol,
             TimeFrame = signal.TimeFrame,
             Side = signal.Side,
             Mode = EntryMode.Limit,
-            Result = result,
+            Result = TradeResult.Open,
             SignalTime = signal.OrderTime,
             SignalBar = ResolveBar(signal.OrderTime),
-            EntryTime = signal.ExpectedEntryTime ?? signal.OrderTime,
-            ExitTime = signal.ExpectedExitTime ?? signal.ExpireTime,
             EntryPrice = signal.EntryPrice,
             StopPrice = signal.StopPrice,
             TargetPrice = signal.TargetPrice,
-            ExitPrice = exitPrice,
-            RMultiple = signal.ExpectedRMultiple ?? 0,
             Lots = Lots,
             PointValue = PointValue,
-            PnlMoney = pnlMoney,
             RiskPoints = riskPoints,
-            RewardRiskRatio = signal.ExpectedRMultiple.HasValue && signal.ExpectedRMultiple.Value > 0
-                ? signal.ExpectedRMultiple.Value
-                : signal.TargetR ?? rewardRiskRatio,
+            RewardRiskRatio = signal.TargetR ?? rewardRiskRatio,
             TargetMode = TargetMode.ManualTarget,
             TimeZone = string.IsNullOrWhiteSpace(TimeZoneLabel) ? "UTC+8" : TimeZoneLabel.Trim(),
             CreatedAt = signal.SignalTime,
@@ -1492,27 +1487,53 @@ public class ReplayTradeJournalIndicator : Indicator
             Note2 = BuildSignalAuditLine(signal),
             Note3 = BuildSignalNote(signal)
         };
+
+        EvaluateTrade(trade, ResolveBar(signal.OrderTime), signal.ExpireTime);
+        return trade;
     }
 
     private SignalOrder BuildSignalExportRecord(SignalOrder signal)
     {
-        return CloneSignal(signal, CalculateSignalPnlMoney(signal));
+        var trade = BuildSignalPreviewTrade(signal);
+        var comparison = CompareSignalResult(signal, trade);
+        return CloneSignal(signal, trade, comparison);
     }
 
-    private decimal? CalculateSignalPnlMoney(SignalOrder signal)
+    private SignalResultComparison CompareSignalResult(SignalOrder signal, ReplayTrade trade)
     {
-        if (signal.ExpectedExitPrice.HasValue)
-            return RoundDisplay((signal.ExpectedExitPrice.Value - signal.EntryPrice) * Direction(signal.Side) * PointValue * Lots);
+        var expectedStatus = NormalizeSignalStatus(signal.Status);
+        if (string.IsNullOrWhiteSpace(expectedStatus))
+            return new SignalResultComparison("no_expected", string.Empty);
 
+        var atasStatus = SignalStatus(trade.Result);
+        var reasons = new List<string>();
+        if (!string.Equals(expectedStatus, atasStatus, StringComparison.OrdinalIgnoreCase))
+            reasons.Add($"status expected {expectedStatus} actual {atasStatus}");
+
+        if (signal.ExpectedExitPrice.HasValue && trade.ExitPrice.HasValue && signal.ExpectedExitPrice.Value != trade.ExitPrice.Value)
+            reasons.Add($"exit_price expected {FormatPrice(signal.ExpectedExitPrice.Value)} actual {FormatPrice(trade.ExitPrice.Value)}");
+
+        if (signal.ExpectedEntryTime.HasValue && trade.EntryTime.HasValue && signal.ExpectedEntryTime.Value != trade.EntryTime.Value)
+            reasons.Add($"entry_time expected {FormatAuditTime(signal.ExpectedEntryTime.Value)} actual {FormatAuditTime(trade.EntryTime.Value)}");
+
+        if (signal.ExpectedExitTime.HasValue && trade.ExitTime.HasValue && signal.ExpectedExitTime.Value != trade.ExitTime.Value)
+            reasons.Add($"exit_time expected {FormatAuditTime(signal.ExpectedExitTime.Value)} actual {FormatAuditTime(trade.ExitTime.Value)}");
+
+        return reasons.Count == 0
+            ? new SignalResultComparison("match", string.Empty)
+            : new SignalResultComparison("mismatch", string.Join("; ", reasons));
+    }
+
+    private SignalOrder CloneSignal(SignalOrder signal, ReplayTrade trade, SignalResultComparison comparison)
+    {
         var tick = InstrumentTickSize();
-        if (signal.ExpectedPnlTicks.HasValue && tick > 0)
-            return RoundDisplay(signal.ExpectedPnlTicks.Value * tick * PointValue * Lots);
+        var pricePnl = trade.ExitPrice.HasValue
+            ? RoundDisplay((trade.ExitPrice.Value - trade.EntryPrice) * Direction(trade.Side))
+            : (decimal?)null;
+        var atasPnlTicks = pricePnl.HasValue && tick > 0
+            ? RoundDisplay(pricePnl.Value / tick)
+            : (decimal?)null;
 
-        return null;
-    }
-
-    private static SignalOrder CloneSignal(SignalOrder signal, decimal? pnlMoney)
-    {
         return new SignalOrder
         {
             SignalId = signal.SignalId,
@@ -1543,8 +1564,18 @@ public class ReplayTradeJournalIndicator : Indicator
             ExpectedExitReason = signal.ExpectedExitReason,
             ExpectedExitPrice = signal.ExpectedExitPrice,
             ExpectedPnlTicks = signal.ExpectedPnlTicks,
-            PnlMoney = pnlMoney,
+            PnlMoney = trade.ExitPrice.HasValue ? trade.PnlMoney : null,
             ExpectedRMultiple = signal.ExpectedRMultiple,
+            AtasStatus = SignalStatus(trade.Result),
+            AtasEntryTime = trade.EntryTime,
+            AtasExitTime = trade.ExitTime,
+            AtasExitReason = SignalExitReason(trade.Result),
+            AtasExitPrice = trade.ExitPrice,
+            AtasPnlTicks = atasPnlTicks,
+            AtasRMultiple = trade.RMultiple,
+            AtasPnlMoney = trade.ExitPrice.HasValue ? trade.PnlMoney : null,
+            ResultMatch = comparison.ResultMatch,
+            MismatchReason = comparison.MismatchReason,
             RiskTicks = signal.RiskTicks,
             TargetR = signal.TargetR,
             ZoneId = signal.ZoneId,
@@ -1630,6 +1661,40 @@ public class ReplayTradeJournalIndicator : Indicator
             "loss" => TradeResult.Loss,
             "no_fill" or "nofill" or "expired" or "cancelled" => TradeResult.NoFill,
             _ => TradeResult.Open
+        };
+    }
+
+    private static string SignalStatus(TradeResult result)
+    {
+        return result switch
+        {
+            TradeResult.Win => "win",
+            TradeResult.Loss => "loss",
+            TradeResult.NoFill => "no_fill",
+            _ => "open"
+        };
+    }
+
+    private static string NormalizeSignalStatus(string value)
+    {
+        return value.Trim().ToLowerInvariant() switch
+        {
+            "win" => "win",
+            "loss" => "loss",
+            "no_fill" or "nofill" or "expired" or "cancelled" => "no_fill",
+            "open" => "open",
+            _ => string.Empty
+        };
+    }
+
+    private static string SignalExitReason(TradeResult result)
+    {
+        return result switch
+        {
+            TradeResult.Win => "target",
+            TradeResult.Loss => "stop",
+            TradeResult.NoFill => "no_fill",
+            _ => "open"
         };
     }
 
