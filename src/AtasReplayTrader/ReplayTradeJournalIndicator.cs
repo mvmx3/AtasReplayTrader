@@ -981,7 +981,7 @@ public class ReplayTradeJournalIndicator : Indicator
         x = DrawButton(context, font, "export-signal-atas", "Signal ATAS", x, y, 104, height, false);
         x += gap;
         statusWidth = Math.Max(260, area.Right - x - 8);
-        DrawPanel(context, font, "Draw only - no orders", x, y, statusWidth, height);
+        DrawPanel(context, font, $"Draw only | {_lastMessage}", x, y, statusWidth, height);
     }
 
     private int DrawButton(RenderContext context, RenderFont font, string key, string text, int x, int y, int width, int height, bool active, Color? fill = null)
