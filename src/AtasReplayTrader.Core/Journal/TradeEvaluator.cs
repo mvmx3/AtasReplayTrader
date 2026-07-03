@@ -125,13 +125,6 @@ public static class TradeEvaluator
 
     private static bool IsEntryHit(ReplayTrade trade, ReplayCandle candle, ReplayCandle? signalCandle)
     {
-        if (trade.EntryTouchMode == EntryTouchMode.Directional)
-        {
-            return trade.Side == TradeSide.Long
-                ? candle.Open >= trade.EntryPrice && candle.Low <= trade.EntryPrice
-                : candle.Open <= trade.EntryPrice && candle.High >= trade.EntryPrice;
-        }
-
         var referencePrice = signalCandle?.Close ?? trade.EntryPrice;
 
         if (trade.Side == TradeSide.Long)

@@ -8,7 +8,6 @@ var tests = new (string Name, Action Run)[]
     ("auto side from entry and stop", AutoSideFromEntryStop),
     ("market trade wins at target", MarketTradeWinsAtTarget),
     ("limit trade records no fill", LimitTradeRecordsNoFill),
-    ("directional short touch waits for pullback", DirectionalShortTouchWaitsForPullback),
     ("same candle stop is conservative", SameCandleStopIsConservative),
     ("statistics count completed trades", StatisticsCountCompletedTrades),
     ("trade tags normalize and filter", TradeTagsNormalizeAndFilter),
@@ -110,33 +109,6 @@ static void LimitTradeRecordsNoFill()
 
     AssertEqual(TradeResult.NoFill, trade.Result);
     AssertEqual(0m, trade.RMultiple);
-}
-
-static void DirectionalShortTouchWaitsForPullback()
-{
-    var signalTime = new DateTime(2025, 6, 23, 4, 45, 0);
-    var trade = NewTrade(EntryMode.Limit, TradeSide.Short, signalTime);
-    trade.EntryTouchMode = EntryTouchMode.Directional;
-    trade.EntryPrice = 3371.2m;
-    trade.StopPrice = 3374.7m;
-    trade.TargetPrice = 3362.45m;
-    trade.RiskPoints = 3.5m;
-    var candles = new[]
-    {
-        Candle(0, signalTime, 3372.9m, 3374.3m, 3372.5m, 3373.5m),
-        Candle(1, signalTime.AddMinutes(15), 3373.7m, 3375.8m, 3372.8m, 3373.7m),
-        Candle(2, signalTime.AddMinutes(30), 3373.9m, 3374.6m, 3369.2m, 3369.9m),
-        Candle(3, signalTime.AddMinutes(45), 3369.8m, 3371.0m, 3361.4m, 3368.3m),
-        Candle(4, signalTime.AddMinutes(60), 3368.4m, 3372.4m, 3368.4m, 3371.5m),
-        Candle(5, signalTime.AddMinutes(195), 3372.9m, 3377.3m, 3372.9m, 3374.9m)
-    };
-
-    TradeEvaluator.Evaluate(trade, candles, scanStartBar: 0);
-
-    AssertEqual(TradeResult.Loss, trade.Result);
-    AssertEqual(signalTime.AddMinutes(60), trade.EntryTime);
-    AssertEqual(signalTime.AddMinutes(195), trade.ExitTime);
-    AssertEqual(3374.7m, trade.ExitPrice);
 }
 
 static void SameCandleStopIsConservative()
