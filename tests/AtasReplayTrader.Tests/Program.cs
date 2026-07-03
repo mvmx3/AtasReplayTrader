@@ -303,6 +303,7 @@ static void SignalCsvBuildsAtasSignalV1()
         ExpectedExitReason = "natural",
         ExpectedExitPrice = 3396.5m,
         ExpectedPnlTicks = -35m,
+        PnlMoney = -350m,
         ExpectedRMultiple = -1m,
         RiskTicks = 35m,
         TargetR = 2.5m,
@@ -327,6 +328,7 @@ static void SignalCsvBuildsAtasSignalV1()
     AssertEqual(signal.SignalTimeUtc, restored[0].SignalTimeUtc);
     AssertEqual(new DateTime(2025, 6, 3, 9, 0, 0), restored[0].SignalTime);
     AssertEqual(signal.Params, restored[0].Params);
+    AssertEqual(-350m, restored[0].PnlMoney);
     AssertEqual(signal.SameBarEntry, restored[0].SameBarEntry);
 }
 

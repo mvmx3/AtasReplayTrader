@@ -218,6 +218,8 @@ Phase 1 只画图，不提交订单。信号会以挂单区间显示在图上，
 atas-signals-yyyyMMdd-HHmmss.csv
 ```
 
+该 CSV 保留 `atas-signal-v1` 字段，并追加兼容列 `pnlMoney`，可直接用于读取 `pnlMoney` 列的分析脚本。
+
 `Signal ATAS` 会写出：
 
 ```text

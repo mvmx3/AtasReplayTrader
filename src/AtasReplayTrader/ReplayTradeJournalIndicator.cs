@@ -1458,9 +1458,7 @@ public class ReplayTradeJournalIndicator : Indicator
             : RoundDisplay(Math.Abs(signal.TargetPrice - signal.EntryPrice) / riskPoints);
         var result = SignalResult(signal);
         var exitPrice = signal.ExpectedExitPrice;
-        var pnlMoney = exitPrice.HasValue
-            ? RoundDisplay((exitPrice.Value - signal.EntryPrice) * Direction(signal.Side) * PointValue * Lots)
-            : 0;
+        var pnlMoney = CalculateSignalPnlMoney(signal) ?? 0;
 
         return new ReplayTrade
         {
@@ -1493,6 +1491,75 @@ public class ReplayTradeJournalIndicator : Indicator
             Note1 = $"signal {signal.SignalId}",
             Note2 = BuildSignalAuditLine(signal),
             Note3 = BuildSignalNote(signal)
+        };
+    }
+
+    private SignalOrder BuildSignalExportRecord(SignalOrder signal)
+    {
+        return CloneSignal(signal, CalculateSignalPnlMoney(signal));
+    }
+
+    private decimal? CalculateSignalPnlMoney(SignalOrder signal)
+    {
+        if (signal.ExpectedExitPrice.HasValue)
+            return RoundDisplay((signal.ExpectedExitPrice.Value - signal.EntryPrice) * Direction(signal.Side) * PointValue * Lots);
+
+        var tick = InstrumentTickSize();
+        if (signal.ExpectedPnlTicks.HasValue && tick > 0)
+            return RoundDisplay(signal.ExpectedPnlTicks.Value * tick * PointValue * Lots);
+
+        return null;
+    }
+
+    private static SignalOrder CloneSignal(SignalOrder signal, decimal? pnlMoney)
+    {
+        return new SignalOrder
+        {
+            SignalId = signal.SignalId,
+            SchemaVersion = signal.SchemaVersion,
+            RecordType = signal.RecordType,
+            Symbol = signal.Symbol,
+            TimeFrame = signal.TimeFrame,
+            Candidate = signal.Candidate,
+            TimePolicy = signal.TimePolicy,
+            Split = signal.Split,
+            Side = signal.Side,
+            Direction = signal.Direction,
+            SignalTime = signal.SignalTime,
+            SignalTimeUtc = signal.SignalTimeUtc,
+            OrderTime = signal.OrderTime,
+            OrderTimeUtc = signal.OrderTimeUtc,
+            EntryPrice = signal.EntryPrice,
+            StopPrice = signal.StopPrice,
+            TargetPrice = signal.TargetPrice,
+            ExpireTime = signal.ExpireTime,
+            ExpireTimeUtc = signal.ExpireTimeUtc,
+            SignalValidForExecution = signal.SignalValidForExecution,
+            Status = signal.Status,
+            ExpectedEntryTime = signal.ExpectedEntryTime,
+            ExpectedEntryTimeUtc = signal.ExpectedEntryTimeUtc,
+            ExpectedExitTime = signal.ExpectedExitTime,
+            ExpectedExitTimeUtc = signal.ExpectedExitTimeUtc,
+            ExpectedExitReason = signal.ExpectedExitReason,
+            ExpectedExitPrice = signal.ExpectedExitPrice,
+            ExpectedPnlTicks = signal.ExpectedPnlTicks,
+            PnlMoney = pnlMoney,
+            ExpectedRMultiple = signal.ExpectedRMultiple,
+            RiskTicks = signal.RiskTicks,
+            TargetR = signal.TargetR,
+            ZoneId = signal.ZoneId,
+            ZoneTime = signal.ZoneTime,
+            ZoneTimeUtc = signal.ZoneTimeUtc,
+            StopZoneId = signal.StopZoneId,
+            DominantSide = signal.DominantSide,
+            DominantSize = signal.DominantSize,
+            TotalSize = signal.TotalSize,
+            OrderToEntryMinutes = signal.OrderToEntryMinutes,
+            SameBarEntry = signal.SameBarEntry,
+            StrategyName = signal.StrategyName,
+            Params = signal.Params,
+            NoteTimeZone = signal.NoteTimeZone,
+            Note = signal.Note
         };
     }
 
@@ -1655,7 +1722,7 @@ public class ReplayTradeJournalIndicator : Indicator
         {
             var path = SignalExportPath();
             Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-            File.WriteAllText(path, SignalOrderCsv.Build(signals), new UTF8Encoding(true));
+            File.WriteAllText(path, SignalOrderCsv.Build(signals.Select(BuildSignalExportRecord)), new UTF8Encoding(true));
             _lastMessage = $"Exported Signal CSV {signals.Count} signals: {path}";
         }
         catch (Exception ex)

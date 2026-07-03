@@ -30,6 +30,7 @@ public sealed class SignalOrder
     public string ExpectedExitReason { get; set; } = string.Empty;
     public decimal? ExpectedExitPrice { get; set; }
     public decimal? ExpectedPnlTicks { get; set; }
+    public decimal? PnlMoney { get; set; }
     public decimal? ExpectedRMultiple { get; set; }
     public decimal? RiskTicks { get; set; }
     public decimal? TargetR { get; set; }
