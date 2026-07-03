@@ -198,14 +198,16 @@ src/AtasReplayTrader.Core/ImportExport/
 用途：
 
 - 读取研究端导出的 `signals.csv`。
-- 固定 Phase 1 信号字段：`signal_id`、`symbol`、`timeframe`、`side`、`signal_time`、`order_time`、`entry_price`、`stop_price`、`target_price`、`expire_time`、`strategy_name`、`params`、`note`。
+- 固定 Phase 1 `atas-signal-v1` 信号字段，包含 `schema_version`、`record_type`、`signal_time_utc`、`order_time_utc`、`expected_entry_time_utc`、`expected_exit_time_utc`、zone 元数据和回测审计字段。
+- 兼容早期简版字段：`signal_time`、`order_time`、`expire_time`。
 - 只负责协议解析和基础校验，不依赖 ATAS API，也不触发下单。
 
 约定：
 
 - `signal_id` 在单个文件内必须唯一。
 - `side` 支持 `Long`/`Short`、`Buy`/`Sell`、`多`/`空`。
-- 当前图表品种、周期和 tick size 校验由 `ReplayTradeJournalIndicator` 负责。
+- `*_utc` 时间字段会按 `note_timezone` 转为图表定位时间，UTC 原始时间仍保留在 `SignalOrder` 中用于审计备注。
+- 当前图表品种、周期和 tick size 提示由 `ReplayTradeJournalIndicator` 负责。
 
 #### AtasWorkbookExporter
 

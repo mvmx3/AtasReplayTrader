@@ -1397,7 +1397,7 @@ public class ReplayTradeJournalIndicator : Indicator
             var instrument = InstrumentKey();
             var timeFrame = CurrentTimeFrame();
             state.Trades.RemoveAll(x => x.Instrument == instrument && x.TimeFrame == timeFrame);
-            state.Signals.RemoveAll(x => x.Symbol == instrument && x.TimeFrame == timeFrame);
+            state.Signals.RemoveAll(x => SignalSymbolMatches(x.Symbol, instrument) && x.TimeFrame == timeFrame);
             SaveStateNoLock(state);
         }
 
@@ -1427,7 +1427,7 @@ public class ReplayTradeJournalIndicator : Indicator
             var instrument = InstrumentKey();
             var timeFrame = CurrentTimeFrame();
             return LoadStateNoLock().Signals
-                .Where(x => x.Symbol == instrument && x.TimeFrame == timeFrame)
+                .Where(x => SignalSymbolMatches(x.Symbol, instrument) && x.TimeFrame == timeFrame)
                 .OrderBy(x => x.OrderTime)
                 .ToList();
         }
@@ -1447,24 +1447,28 @@ public class ReplayTradeJournalIndicator : Indicator
             TimeFrame = signal.TimeFrame,
             Side = signal.Side,
             Mode = EntryMode.Limit,
-            Result = TradeResult.Open,
+            Result = SignalResult(signal),
             SignalTime = signal.OrderTime,
             SignalBar = ResolveBar(signal.OrderTime),
-            EntryTime = signal.OrderTime,
-            ExitTime = signal.ExpireTime,
+            EntryTime = signal.ExpectedEntryTime ?? signal.OrderTime,
+            ExitTime = signal.ExpectedExitTime ?? signal.ExpireTime,
             EntryPrice = signal.EntryPrice,
             StopPrice = signal.StopPrice,
             TargetPrice = signal.TargetPrice,
+            ExitPrice = signal.ExpectedExitPrice,
+            RMultiple = signal.ExpectedRMultiple ?? 0,
             Lots = Lots,
             PointValue = PointValue,
             RiskPoints = riskPoints,
-            RewardRiskRatio = rewardRiskRatio,
+            RewardRiskRatio = signal.ExpectedRMultiple.HasValue && signal.ExpectedRMultiple.Value > 0
+                ? signal.ExpectedRMultiple.Value
+                : signal.TargetR ?? rewardRiskRatio,
             TargetMode = TargetMode.ManualTarget,
             TimeZone = string.IsNullOrWhiteSpace(TimeZoneLabel) ? "UTC+8" : TimeZoneLabel.Trim(),
             CreatedAt = signal.SignalTime,
             Tags = BuildSignalTags(signal),
             Note1 = $"signal {signal.SignalId}",
-            Note2 = $"signal_time {FormatAuditTime(signal.SignalTime)} | order_time {FormatAuditTime(signal.OrderTime)}",
+            Note2 = BuildSignalAuditLine(signal),
             Note3 = BuildSignalNote(signal)
         };
     }
@@ -1474,21 +1478,69 @@ public class ReplayTradeJournalIndicator : Indicator
         var tags = new List<string> { "signal" };
         if (!string.IsNullOrWhiteSpace(signal.StrategyName))
             tags.Add(signal.StrategyName.Trim());
+        if (!string.IsNullOrWhiteSpace(signal.Status))
+            tags.Add(signal.Status.Trim());
+        if (!string.IsNullOrWhiteSpace(signal.Split))
+            tags.Add(signal.Split.Trim());
 
         return TradeTags.Normalize(tags);
+    }
+
+    private static string BuildSignalAuditLine(SignalOrder signal)
+    {
+        var signalTime = signal.SignalTimeUtc ?? signal.SignalTime;
+        var orderTime = signal.OrderTimeUtc ?? signal.OrderTime;
+        return $"signal {FormatAuditTime(signalTime)} | order {FormatAuditTime(orderTime)}";
     }
 
     private static string BuildSignalNote(SignalOrder signal)
     {
         var parts = new List<string>();
-        if (signal.ExpireTime.HasValue)
-            parts.Add($"expire {FormatAuditTime(signal.ExpireTime.Value)}");
+        if (!string.IsNullOrWhiteSpace(signal.SchemaVersion))
+            parts.Add(signal.SchemaVersion.Trim());
+        if (!string.IsNullOrWhiteSpace(signal.Candidate))
+            parts.Add(signal.Candidate.Trim());
+        if (!string.IsNullOrWhiteSpace(signal.TimePolicy))
+            parts.Add(signal.TimePolicy.Trim());
+        if (!string.IsNullOrWhiteSpace(signal.ExpectedExitReason))
+            parts.Add($"exit {signal.ExpectedExitReason.Trim()}");
+        if (signal.ExpectedEntryTimeUtc.HasValue)
+            parts.Add($"entry {FormatAuditTime(signal.ExpectedEntryTimeUtc.Value)}");
+        if (signal.ExpectedExitTimeUtc.HasValue)
+            parts.Add($"exit_time {FormatAuditTime(signal.ExpectedExitTimeUtc.Value)}");
+        if (signal.ExpectedPnlTicks.HasValue)
+            parts.Add($"pnl_ticks {signal.ExpectedPnlTicks.Value:0.########}");
+        if (signal.ExpectedRMultiple.HasValue)
+            parts.Add($"R {signal.ExpectedRMultiple.Value:0.########}");
+        if (signal.RiskTicks.HasValue)
+            parts.Add($"risk_ticks {signal.RiskTicks.Value:0.########}");
+        if (!string.IsNullOrWhiteSpace(signal.ZoneId))
+            parts.Add($"zone {signal.ZoneId.Trim()}");
+        if (!string.IsNullOrWhiteSpace(signal.StopZoneId))
+            parts.Add($"stop_zone {signal.StopZoneId.Trim()}");
+        if (signal.OrderToEntryMinutes.HasValue)
+            parts.Add($"order_to_entry {signal.OrderToEntryMinutes.Value}m");
+        if (signal.SameBarEntry.HasValue)
+            parts.Add($"same_bar {signal.SameBarEntry.Value.ToString().ToLowerInvariant()}");
         if (!string.IsNullOrWhiteSpace(signal.Params))
             parts.Add($"params {signal.Params.Trim()}");
+        if (signal.ExpireTimeUtc.HasValue)
+            parts.Add($"expire {FormatAuditTime(signal.ExpireTimeUtc.Value)}");
         if (!string.IsNullOrWhiteSpace(signal.Note))
             parts.Add(signal.Note.Trim());
 
         return string.Join(" | ", parts);
+    }
+
+    private static TradeResult SignalResult(SignalOrder signal)
+    {
+        return signal.Status.Trim().ToLowerInvariant() switch
+        {
+            "win" => TradeResult.Win,
+            "loss" => TradeResult.Loss,
+            "no_fill" or "nofill" or "expired" or "cancelled" => TradeResult.NoFill,
+            _ => TradeResult.Open
+        };
     }
 
     private StoreState LoadStateNoLock()
@@ -1711,7 +1763,7 @@ public class ReplayTradeJournalIndicator : Indicator
 
         var instrument = InstrumentKey();
         var timeFrame = CurrentTimeFrame();
-        var badInstrument = importedSignals.FirstOrDefault(x => !string.Equals(x.Symbol, instrument, StringComparison.Ordinal));
+        var badInstrument = importedSignals.FirstOrDefault(x => !SignalSymbolMatches(x.Symbol, instrument));
         if (badInstrument is not null)
         {
             _lastMessage = $"Signal import failed: symbol mismatch. File={badInstrument.Symbol}, Chart={instrument}";
@@ -1725,20 +1777,15 @@ public class ReplayTradeJournalIndicator : Indicator
             return;
         }
 
-        var badTick = importedSignals.FirstOrDefault(x =>
+        var offTickCount = importedSignals.Count(x =>
             !IsOnTick(x.EntryPrice) ||
             !IsOnTick(x.StopPrice) ||
             !IsOnTick(x.TargetPrice));
-        if (badTick is not null)
-        {
-            _lastMessage = $"Signal import failed: price not on tick. Signal={badTick.SignalId}, Tick={InstrumentTickSize():0.########}";
-            return;
-        }
 
         lock (StoreSync)
         {
             var state = LoadStateNoLock();
-            state.Signals.RemoveAll(x => x.Symbol == instrument && x.TimeFrame == timeFrame);
+            state.Signals.RemoveAll(x => SignalSymbolMatches(x.Symbol, instrument) && x.TimeFrame == timeFrame);
             state.Signals.AddRange(importedSignals.OrderBy(x => x.OrderTime));
             SaveStateNoLock(state);
         }
@@ -1747,7 +1794,10 @@ public class ReplayTradeJournalIndicator : Indicator
         _pendingManualTarget = null;
         _selectedTradeId = null;
         var prefix = isAutoLoad ? "Auto loaded" : "Imported";
-        _lastMessage = $"{prefix} {importedSignals.Count} signals: {ToExportPath(path)}";
+        var tickMessage = offTickCount == 0
+            ? string.Empty
+            : $" ({offTickCount} off tick {InstrumentTickSize():0.########})";
+        _lastMessage = $"{prefix} {importedSignals.Count} signals{tickMessage}: {ToExportPath(path)}";
     }
 
     private string? BrowseSignalCsvPath()
@@ -2475,6 +2525,25 @@ public class ReplayTradeJournalIndicator : Indicator
     {
         var instrument = InstrumentInfo?.Instrument;
         return string.IsNullOrWhiteSpace(instrument) ? "UnknownInstrument" : instrument;
+    }
+
+    private static bool SignalSymbolMatches(string signalSymbol, string chartInstrument)
+    {
+        if (string.Equals(signalSymbol, chartInstrument, StringComparison.Ordinal))
+            return true;
+
+        var normalizedSignal = NormalizeSymbol(signalSymbol);
+        var normalizedChart = NormalizeSymbol(chartInstrument);
+        return normalizedSignal.Length > 0 &&
+               (string.Equals(normalizedSignal, normalizedChart, StringComparison.OrdinalIgnoreCase) ||
+                normalizedChart.StartsWith(normalizedSignal, StringComparison.OrdinalIgnoreCase));
+    }
+
+    private static string NormalizeSymbol(string value)
+    {
+        return new string((value ?? string.Empty)
+            .Where(char.IsLetterOrDigit)
+            .ToArray());
     }
 
     private string EffectiveAtasExportSymbol()

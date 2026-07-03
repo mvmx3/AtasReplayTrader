@@ -12,6 +12,7 @@ var tests = new (string Name, Action Run)[]
     ("statistics count completed trades", StatisticsCountCompletedTrades),
     ("trade tags normalize and filter", TradeTagsNormalizeAndFilter),
     ("signal csv parses order plan", SignalCsvParsesOrderPlan),
+    ("signal csv parses atas signal v1", SignalCsvParsesAtasSignalV1),
     ("signal csv rejects duplicate ids", SignalCsvRejectsDuplicateIds),
     ("csv roundtrip preserves restore fields", CsvRoundtripPreservesRestoreFields),
     ("store saves and loads json", StoreSavesAndLoadsJson),
@@ -223,6 +224,55 @@ static void SignalCsvParsesOrderPlan()
     AssertEqual("pullback", signals[0].StrategyName);
     AssertEqual("rr=2,lookback=20", signals[0].Params);
     AssertEqual("watch quote", signals[0].Note);
+}
+
+static void SignalCsvParsesAtasSignalV1()
+{
+    var csv = string.Join(Environment.NewLine, new[]
+    {
+        "signal_id,schema_version,record_type,symbol,timeframe,strategy_name,candidate,time_policy,split,side,direction,signal_time_utc,order_time_utc,entry_price,stop_price,target_price,expire_time_utc,signal_valid_for_execution,status,expected_entry_time_utc,expected_exit_time_utc,expected_exit_reason,expected_exit_price,expected_pnl_ticks,expected_r_multiple,risk_ticks,target_r,zone_id,zone_time_utc,stop_zone_id,dominant_side,dominant_size,total_size,order_to_entry_min,same_bar_entry,params,note_timezone,note",
+        "ec53012bad1f5325af825d5abe9eedd0,atas-signal-v1,historical_backtest,GC,M15,zone_flip_total_noadd_block,zone_flip_total,cutoff21_flat22,validation,Long,up,2025-06-01T22:45:00Z,2025-06-01T23:00:00Z,3332.1,3328.6,3340.85,,false,loss,2025-06-02T00:30:00Z,2025-06-02T01:30:00Z,natural,3328.6,-35.0,-1.0,35.0,2.5,336,2025-06-01T22:00:00Z,251,A,68.0,120.0,90,false,\"{\"\"lookback\"\":5,\"\"entry_model\"\":\"\"directional_touch\"\"}\",Asia/Shanghai,historical_draw_only; tz=Asia/Shanghai"
+    });
+
+    var signals = SignalOrderCsv.Read(csv);
+
+    AssertEqual(1, signals.Count);
+    var signal = signals[0];
+    AssertEqual("atas-signal-v1", signal.SchemaVersion);
+    AssertEqual("historical_backtest", signal.RecordType);
+    AssertEqual("GC", signal.Symbol);
+    AssertEqual("M15", signal.TimeFrame);
+    AssertEqual("zone_flip_total_noadd_block", signal.StrategyName);
+    AssertEqual("zone_flip_total", signal.Candidate);
+    AssertEqual("cutoff21_flat22", signal.TimePolicy);
+    AssertEqual("validation", signal.Split);
+    AssertEqual(TradeSide.Long, signal.Side);
+    AssertEqual("up", signal.Direction);
+    AssertEqual(new DateTime(2025, 6, 1, 22, 45, 0, DateTimeKind.Utc), signal.SignalTimeUtc);
+    AssertEqual(new DateTime(2025, 6, 2, 6, 45, 0), signal.SignalTime);
+    AssertEqual(new DateTime(2025, 6, 2, 7, 0, 0), signal.OrderTime);
+    AssertEqual(3332.1m, signal.EntryPrice);
+    AssertEqual(3328.6m, signal.StopPrice);
+    AssertEqual(3340.85m, signal.TargetPrice);
+    AssertEqual(false, signal.SignalValidForExecution);
+    AssertEqual("loss", signal.Status);
+    AssertEqual(new DateTime(2025, 6, 2, 8, 30, 0), signal.ExpectedEntryTime);
+    AssertEqual(new DateTime(2025, 6, 2, 9, 30, 0), signal.ExpectedExitTime);
+    AssertEqual("natural", signal.ExpectedExitReason);
+    AssertEqual(3328.6m, signal.ExpectedExitPrice);
+    AssertEqual(-35.0m, signal.ExpectedPnlTicks);
+    AssertEqual(-1.0m, signal.ExpectedRMultiple);
+    AssertEqual(35.0m, signal.RiskTicks);
+    AssertEqual(2.5m, signal.TargetR);
+    AssertEqual("336", signal.ZoneId);
+    AssertEqual("251", signal.StopZoneId);
+    AssertEqual("A", signal.DominantSide);
+    AssertEqual(68.0m, signal.DominantSize);
+    AssertEqual(120.0m, signal.TotalSize);
+    AssertEqual(90, signal.OrderToEntryMinutes);
+    AssertEqual(false, signal.SameBarEntry);
+    AssertEqual("{\"lookback\":5,\"entry_model\":\"directional_touch\"}", signal.Params);
+    AssertEqual("Asia/Shanghai", signal.NoteTimeZone);
 }
 
 static void SignalCsvRejectsDuplicateIds()

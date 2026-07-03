@@ -29,14 +29,17 @@ public static class SignalOrderCsv
             "symbol",
             "timeframe",
             "side",
-            "signal_time",
-            "order_time",
             "entry_price",
             "stop_price",
             "target_price"
         };
 
         var missing = requiredColumns.Where(x => !headerByName.ContainsKey(x)).ToList();
+        if (!HasAnyColumn(headerByName, "signal_time", "signal_time_utc"))
+            missing.Add("signal_time or signal_time_utc");
+        if (!HasAnyColumn(headerByName, "order_time", "order_time_utc"))
+            missing.Add("order_time or order_time_utc");
+
         if (missing.Count > 0)
             throw new InvalidOperationException($"signal columns not found: {string.Join(", ", missing)}");
 
@@ -56,20 +59,71 @@ public static class SignalOrderCsv
             if (!seenIds.Add(signalId))
                 throw new InvalidOperationException($"duplicate signal_id at row {rowIndex + 1}: {signalId}");
 
+            var noteTimeZone = Field(row, headerByName, "note_timezone").Trim();
+            var signalTimeUtc = ParseOptionalDateTime(Field(row, headerByName, "signal_time_utc"), "signal_time_utc", rowIndex);
+            var orderTimeUtc = ParseOptionalDateTime(Field(row, headerByName, "order_time_utc"), "order_time_utc", rowIndex);
+            var expireTimeUtc = ParseOptionalDateTime(Field(row, headerByName, "expire_time_utc"), "expire_time_utc", rowIndex);
+            var expectedEntryTimeUtc = ParseOptionalDateTime(Field(row, headerByName, "expected_entry_time_utc"), "expected_entry_time_utc", rowIndex);
+            var expectedExitTimeUtc = ParseOptionalDateTime(Field(row, headerByName, "expected_exit_time_utc"), "expected_exit_time_utc", rowIndex);
+            var zoneTimeUtc = ParseOptionalDateTime(Field(row, headerByName, "zone_time_utc"), "zone_time_utc", rowIndex);
+
             signals.Add(new SignalOrder
             {
                 SignalId = signalId,
+                SchemaVersion = Field(row, headerByName, "schema_version").Trim(),
+                RecordType = Field(row, headerByName, "record_type").Trim(),
                 Symbol = Field(row, headerByName, "symbol").Trim(),
                 TimeFrame = Field(row, headerByName, "timeframe").Trim(),
+                Candidate = Field(row, headerByName, "candidate").Trim(),
+                TimePolicy = Field(row, headerByName, "time_policy").Trim(),
+                Split = Field(row, headerByName, "split").Trim(),
                 Side = ParseSide(Field(row, headerByName, "side"), rowIndex),
-                SignalTime = ParseDateTime(Field(row, headerByName, "signal_time"), "signal_time", rowIndex),
-                OrderTime = ParseDateTime(Field(row, headerByName, "order_time"), "order_time", rowIndex),
+                Direction = Field(row, headerByName, "direction").Trim(),
+                SignalTime = signalTimeUtc.HasValue
+                    ? ConvertUtcToSignalTime(signalTimeUtc.Value, noteTimeZone)
+                    : ParseDateTime(Field(row, headerByName, "signal_time"), "signal_time", rowIndex),
+                SignalTimeUtc = signalTimeUtc,
+                OrderTime = orderTimeUtc.HasValue
+                    ? ConvertUtcToSignalTime(orderTimeUtc.Value, noteTimeZone)
+                    : ParseDateTime(Field(row, headerByName, "order_time"), "order_time", rowIndex),
+                OrderTimeUtc = orderTimeUtc,
                 EntryPrice = ParseDecimal(Field(row, headerByName, "entry_price"), "entry_price", rowIndex),
                 StopPrice = ParseDecimal(Field(row, headerByName, "stop_price"), "stop_price", rowIndex),
                 TargetPrice = ParseDecimal(Field(row, headerByName, "target_price"), "target_price", rowIndex),
-                ExpireTime = ParseOptionalDateTime(Field(row, headerByName, "expire_time"), "expire_time", rowIndex),
+                ExpireTime = expireTimeUtc.HasValue
+                    ? ConvertUtcToSignalTime(expireTimeUtc.Value, noteTimeZone)
+                    : ParseOptionalDateTime(Field(row, headerByName, "expire_time"), "expire_time", rowIndex),
+                ExpireTimeUtc = expireTimeUtc,
+                SignalValidForExecution = ParseOptionalBool(Field(row, headerByName, "signal_valid_for_execution"), "signal_valid_for_execution", rowIndex),
+                Status = Field(row, headerByName, "status").Trim(),
+                ExpectedEntryTime = expectedEntryTimeUtc.HasValue
+                    ? ConvertUtcToSignalTime(expectedEntryTimeUtc.Value, noteTimeZone)
+                    : ParseOptionalDateTime(Field(row, headerByName, "expected_entry_time"), "expected_entry_time", rowIndex),
+                ExpectedEntryTimeUtc = expectedEntryTimeUtc,
+                ExpectedExitTime = expectedExitTimeUtc.HasValue
+                    ? ConvertUtcToSignalTime(expectedExitTimeUtc.Value, noteTimeZone)
+                    : ParseOptionalDateTime(Field(row, headerByName, "expected_exit_time"), "expected_exit_time", rowIndex),
+                ExpectedExitTimeUtc = expectedExitTimeUtc,
+                ExpectedExitReason = Field(row, headerByName, "expected_exit_reason").Trim(),
+                ExpectedExitPrice = ParseOptionalDecimal(Field(row, headerByName, "expected_exit_price"), "expected_exit_price", rowIndex),
+                ExpectedPnlTicks = ParseOptionalDecimal(Field(row, headerByName, "expected_pnl_ticks"), "expected_pnl_ticks", rowIndex),
+                ExpectedRMultiple = ParseOptionalDecimal(Field(row, headerByName, "expected_r_multiple"), "expected_r_multiple", rowIndex),
+                RiskTicks = ParseOptionalDecimal(Field(row, headerByName, "risk_ticks"), "risk_ticks", rowIndex),
+                TargetR = ParseOptionalDecimal(Field(row, headerByName, "target_r"), "target_r", rowIndex),
+                ZoneId = Field(row, headerByName, "zone_id").Trim(),
+                ZoneTime = zoneTimeUtc.HasValue
+                    ? ConvertUtcToSignalTime(zoneTimeUtc.Value, noteTimeZone)
+                    : ParseOptionalDateTime(Field(row, headerByName, "zone_time"), "zone_time", rowIndex),
+                ZoneTimeUtc = zoneTimeUtc,
+                StopZoneId = Field(row, headerByName, "stop_zone_id").Trim(),
+                DominantSide = Field(row, headerByName, "dominant_side").Trim(),
+                DominantSize = ParseOptionalDecimal(Field(row, headerByName, "dominant_size"), "dominant_size", rowIndex),
+                TotalSize = ParseOptionalDecimal(Field(row, headerByName, "total_size"), "total_size", rowIndex),
+                OrderToEntryMinutes = ParseOptionalInt(Field(row, headerByName, "order_to_entry_min"), "order_to_entry_min", rowIndex),
+                SameBarEntry = ParseOptionalBool(Field(row, headerByName, "same_bar_entry"), "same_bar_entry", rowIndex),
                 StrategyName = Field(row, headerByName, "strategy_name").Trim(),
                 Params = Field(row, headerByName, "params").Trim(),
+                NoteTimeZone = noteTimeZone,
                 Note = Field(row, headerByName, "note").Trim()
             });
         }
@@ -153,6 +207,11 @@ public static class SignalOrderCsv
             : string.Empty;
     }
 
+    private static bool HasAnyColumn(IReadOnlyDictionary<string, int> headerByName, params string[] names)
+    {
+        return names.Any(headerByName.ContainsKey);
+    }
+
     private static TradeSide ParseSide(string value, int rowIndex)
     {
         var normalized = value.Trim();
@@ -196,5 +255,77 @@ public static class SignalOrderCsv
             return parsed;
 
         throw new InvalidOperationException($"invalid {column} at row {rowIndex + 1}: {value}");
+    }
+
+    private static decimal? ParseOptionalDecimal(string value, string column, int rowIndex)
+    {
+        value = value.Trim();
+        if (string.IsNullOrWhiteSpace(value))
+            return null;
+
+        if (decimal.TryParse(value, NumberStyles.Number, CultureInfo.InvariantCulture, out var parsed) ||
+            decimal.TryParse(value, NumberStyles.Number, CultureInfo.CurrentCulture, out parsed))
+            return parsed;
+
+        throw new InvalidOperationException($"invalid {column} at row {rowIndex + 1}: {value}");
+    }
+
+    private static int? ParseOptionalInt(string value, string column, int rowIndex)
+    {
+        value = value.Trim();
+        if (string.IsNullOrWhiteSpace(value))
+            return null;
+
+        if (int.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var parsed))
+            return parsed;
+
+        throw new InvalidOperationException($"invalid {column} at row {rowIndex + 1}: {value}");
+    }
+
+    private static bool? ParseOptionalBool(string value, string column, int rowIndex)
+    {
+        value = value.Trim();
+        if (string.IsNullOrWhiteSpace(value))
+            return null;
+
+        if (bool.TryParse(value, out var parsed))
+            return parsed;
+
+        if (value == "1")
+            return true;
+
+        if (value == "0")
+            return false;
+
+        throw new InvalidOperationException($"invalid {column} at row {rowIndex + 1}: {value}");
+    }
+
+    private static DateTime ConvertUtcToSignalTime(DateTime value, string noteTimeZone)
+    {
+        var utc = value.Kind == DateTimeKind.Utc
+            ? value
+            : DateTime.SpecifyKind(value, DateTimeKind.Utc);
+        var converted = TimeZoneInfo.ConvertTimeFromUtc(utc, ResolveTimeZone(noteTimeZone));
+        return DateTime.SpecifyKind(converted, DateTimeKind.Unspecified);
+    }
+
+    private static TimeZoneInfo ResolveTimeZone(string noteTimeZone)
+    {
+        if (string.IsNullOrWhiteSpace(noteTimeZone))
+            return TimeZoneInfo.Local;
+
+        var id = noteTimeZone.Trim();
+        try
+        {
+            return TimeZoneInfo.FindSystemTimeZoneById(id);
+        }
+        catch
+        {
+            if (id.Equals("Asia/Shanghai", StringComparison.OrdinalIgnoreCase) ||
+                id.Equals("UTC+8", StringComparison.OrdinalIgnoreCase))
+                return TimeZoneInfo.CreateCustomTimeZone("UTC+8", TimeSpan.FromHours(8), "UTC+8", "UTC+8");
+
+            return TimeZoneInfo.Local;
+        }
     }
 }

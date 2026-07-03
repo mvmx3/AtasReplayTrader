@@ -192,17 +192,19 @@ backtest-trades-before-import-yyyyMMdd-HHmmss.csv
 信号 CSV 字段：
 
 ```csv
-signal_id,symbol,timeframe,side,signal_time,order_time,entry_price,stop_price,target_price,expire_time,strategy_name,params,note
+signal_id,schema_version,record_type,symbol,timeframe,strategy_name,candidate,time_policy,split,side,direction,signal_time_utc,order_time_utc,entry_price,stop_price,target_price,expire_time_utc,signal_valid_for_execution,status,expected_entry_time_utc,expected_exit_time_utc,expected_exit_reason,expected_exit_price,expected_pnl_ticks,expected_r_multiple,risk_ticks,target_r,zone_id,zone_time_utc,stop_zone_id,dominant_side,dominant_size,total_size,order_to_entry_min,same_bar_entry,params,note_timezone,note
 ```
+
+插件兼容早期简版字段 `signal_time`、`order_time`、`expire_time`。使用 `atas-signal-v1` 时，`*_utc` 时间会按 `note_timezone` 转成图表时间用于定位 K 线，并在备注里保留 UTC 审计信息。
 
 导入时会校验：
 
-- `symbol` 必须匹配当前图表品种
+- `symbol` 必须匹配当前图表品种；例如 `GC` 可以匹配当前 GC 合约名
 - `timeframe` 必须匹配当前图表周期
-- `entry_price`、`stop_price`、`target_price` 必须落在当前品种 tick size 上
+- `entry_price`、`stop_price`、`target_price` 如果没有落在当前品种 tick size 上，会在状态栏提示 off-tick 数量，但仍然导入画图
 - 单个文件内 `signal_id` 不能重复
 
-Phase 1 只画图，不提交订单。信号会以挂单区间显示在图上，备注中包含 `signal_time`、`order_time`、`expire_time`、策略名、参数和 note。
+Phase 1 只画图，不提交订单。信号会以挂单区间显示在图上，备注中包含 `signal_time_utc`、`order_time_utc`、`expected_entry_time_utc`、`expected_exit_time_utc`、zone 信息、策略名、参数和 note。
 
 ## 存储
 
