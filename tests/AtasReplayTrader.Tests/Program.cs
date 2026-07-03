@@ -11,6 +11,8 @@ var tests = new (string Name, Action Run)[]
     ("same candle stop is conservative", SameCandleStopIsConservative),
     ("statistics count completed trades", StatisticsCountCompletedTrades),
     ("trade tags normalize and filter", TradeTagsNormalizeAndFilter),
+    ("signal csv parses order plan", SignalCsvParsesOrderPlan),
+    ("signal csv rejects duplicate ids", SignalCsvRejectsDuplicateIds),
     ("csv roundtrip preserves restore fields", CsvRoundtripPreservesRestoreFields),
     ("store saves and loads json", StoreSavesAndLoadsJson),
     ("atas workbook exports package", AtasWorkbookExportsPackage)
@@ -197,6 +199,44 @@ static void TradeTagsNormalizeAndFilter()
     AssertTrue(TradeTags.MatchesAny(tags, Array.Empty<string>()), "empty filter should match all trades");
 }
 
+static void SignalCsvParsesOrderPlan()
+{
+    var csv = string.Join(Environment.NewLine, new[]
+    {
+        "signal_id,symbol,timeframe,side,signal_time,order_time,entry_price,stop_price,target_price,expire_time,strategy_name,params,note",
+        "sig-001,TEST,M1,Long,2026-01-01T09:30:00,2026-01-01T09:31:00,100.25,99.50,102.00,2026-01-01T10:00:00,pullback,\"rr=2,lookback=20\",\"watch quote\""
+    });
+
+    var signals = SignalOrderCsv.Read(csv);
+
+    AssertEqual(1, signals.Count);
+    AssertEqual("sig-001", signals[0].SignalId);
+    AssertEqual("TEST", signals[0].Symbol);
+    AssertEqual("M1", signals[0].TimeFrame);
+    AssertEqual(TradeSide.Long, signals[0].Side);
+    AssertEqual(new DateTime(2026, 1, 1, 9, 30, 0), signals[0].SignalTime);
+    AssertEqual(new DateTime(2026, 1, 1, 9, 31, 0), signals[0].OrderTime);
+    AssertEqual(100.25m, signals[0].EntryPrice);
+    AssertEqual(99.50m, signals[0].StopPrice);
+    AssertEqual(102.00m, signals[0].TargetPrice);
+    AssertEqual(new DateTime(2026, 1, 1, 10, 0, 0), signals[0].ExpireTime);
+    AssertEqual("pullback", signals[0].StrategyName);
+    AssertEqual("rr=2,lookback=20", signals[0].Params);
+    AssertEqual("watch quote", signals[0].Note);
+}
+
+static void SignalCsvRejectsDuplicateIds()
+{
+    var csv = string.Join(Environment.NewLine, new[]
+    {
+        "signal_id,symbol,timeframe,side,signal_time,order_time,entry_price,stop_price,target_price",
+        "dup,TEST,M1,Long,2026-01-01T09:30:00,2026-01-01T09:31:00,100,99,102",
+        "dup,TEST,M1,Short,2026-01-01T09:32:00,2026-01-01T09:33:00,100,101,98"
+    });
+
+    AssertThrows(() => SignalOrderCsv.Read(csv), "duplicate signal_id");
+}
+
 static void StoreSavesAndLoadsJson()
 {
     var root = Path.Combine(Path.GetTempPath(), "AtasReplayTraderTests", Guid.NewGuid().ToString("N"));
@@ -205,14 +245,28 @@ static void StoreSavesAndLoadsJson()
     var trade = NewTrade(EntryMode.Limit, TradeSide.Short, new DateTime(2026, 1, 2, 10, 0, 0));
     trade.Id = "store-test";
     trade.Tags = new List<string> { "突破", "回踩" };
+    var signal = new SignalOrder
+    {
+        SignalId = "signal-store",
+        Symbol = "TEST",
+        TimeFrame = "M1",
+        Side = TradeSide.Long,
+        SignalTime = new DateTime(2026, 1, 2, 9, 30, 0),
+        OrderTime = new DateTime(2026, 1, 2, 9, 31, 0),
+        EntryPrice = 100m,
+        StopPrice = 98m,
+        TargetPrice = 104m
+    };
 
-    store.Save(new StoreState { Trades = { trade } });
+    store.Save(new StoreState { Trades = { trade }, Signals = { signal } });
     var restored = store.Load();
 
     AssertEqual(1, restored.Trades.Count);
     AssertEqual("store-test", restored.Trades[0].Id);
     AssertEqual(TradeSide.Short, restored.Trades[0].Side);
     AssertSequenceEqual(trade.Tags, restored.Trades[0].Tags);
+    AssertEqual(1, restored.Signals.Count);
+    AssertEqual("signal-store", restored.Signals[0].SignalId);
 
     Directory.Delete(root, recursive: true);
 }
@@ -311,4 +365,21 @@ static void AssertSequenceEqual<T>(IEnumerable<T> expected, IEnumerable<T> actua
     var actualList = actual.ToList();
     if (!expectedList.SequenceEqual(actualList))
         throw new InvalidOperationException($"expected [{string.Join(", ", expectedList)}], actual [{string.Join(", ", actualList)}]");
+}
+
+static void AssertThrows(Action action, string expectedMessagePart)
+{
+    try
+    {
+        action();
+    }
+    catch (Exception ex)
+    {
+        if (ex.Message.Contains(expectedMessagePart, StringComparison.OrdinalIgnoreCase))
+            return;
+
+        throw new InvalidOperationException($"expected exception containing {expectedMessagePart}, actual {ex.Message}");
+    }
+
+    throw new InvalidOperationException($"expected exception containing {expectedMessagePart}");
 }
