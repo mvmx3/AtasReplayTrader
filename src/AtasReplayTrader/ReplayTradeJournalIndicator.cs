@@ -6,6 +6,7 @@ using System.Globalization;
 using System.IO;
 using System.Reflection;
 using System.Text;
+using System.Text.Json;
 using System.Windows.Input;
 using ATAS.Indicators;
 using OFT.Rendering.Context;
@@ -777,6 +778,13 @@ public class ReplayTradeJournalIndicator : Indicator
 
     private static bool IsEntryHit(ReplayTrade trade, IndicatorCandle candle, IndicatorCandle? signalCandle)
     {
+        if (trade.EntryTouchMode == EntryTouchMode.Directional)
+        {
+            return trade.Side == TradeSide.Long
+                ? candle.Open >= trade.EntryPrice && candle.Low <= trade.EntryPrice
+                : candle.Open <= trade.EntryPrice && candle.High >= trade.EntryPrice;
+        }
+
         var referencePrice = signalCandle?.Close ?? trade.EntryPrice;
 
         if (trade.Side == TradeSide.Long)
@@ -1469,6 +1477,7 @@ public class ReplayTradeJournalIndicator : Indicator
             TimeFrame = signal.TimeFrame,
             Side = signal.Side,
             Mode = EntryMode.Limit,
+            EntryTouchMode = EntryTouchModeFromParams(signal.Params),
             Result = TradeResult.Open,
             SignalTime = signal.OrderTime,
             SignalBar = ResolveBar(signal.OrderTime),
@@ -1651,6 +1660,30 @@ public class ReplayTradeJournalIndicator : Indicator
             parts.Add(signal.Note.Trim());
 
         return string.Join(" | ", parts);
+    }
+
+    private static EntryTouchMode EntryTouchModeFromParams(string paramsText)
+    {
+        if (string.IsNullOrWhiteSpace(paramsText))
+            return EntryTouchMode.Auto;
+
+        try
+        {
+            using var doc = JsonDocument.Parse(paramsText);
+            if (doc.RootElement.ValueKind == JsonValueKind.Object
+                && doc.RootElement.TryGetProperty("entry_touch_mode", out var mode)
+                && mode.ValueKind == JsonValueKind.String
+                && string.Equals(mode.GetString(), "directional", StringComparison.OrdinalIgnoreCase))
+            {
+                return EntryTouchMode.Directional;
+            }
+        }
+        catch (JsonException)
+        {
+            return EntryTouchMode.Auto;
+        }
+
+        return EntryTouchMode.Auto;
     }
 
     private static TradeResult SignalResult(SignalOrder signal)

@@ -7,6 +7,7 @@ public sealed class ReplayTrade
     public string TimeFrame { get; set; } = string.Empty;
     public TradeSide Side { get; set; }
     public EntryMode Mode { get; set; }
+    public EntryTouchMode EntryTouchMode { get; set; } = EntryTouchMode.Auto;
     public TradeResult Result { get; set; }
     public DateTime SignalTime { get; set; }
     public int SignalBar { get; set; }
