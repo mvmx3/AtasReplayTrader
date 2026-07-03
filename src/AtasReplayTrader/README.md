@@ -20,6 +20,7 @@
 - 可导出接近 ATAS 统计格式的 XLSX 工作簿
 - 在 `remarks3` 后追加恢复列，便于后续导入复盘交易
 - 可从匹配当前图表的 CSV 恢复复盘交易
+- 可读取研究端导出的 `signals.csv`，只在图上绘制挂单、止损、止盈，不做真实下单
 
 ## 快捷键
 
@@ -183,6 +184,25 @@ backtest-trades-before-import-yyyyMMdd-HHmmss.csv
 ```
 
 如果备份无法写出，导入会停止，现有交易不会被修改。若想跳过自动备份，可以先手动 `Clear`，再使用 `Import`。
+
+## 信号导入
+
+点击 `Signal` 选择研究端导出的 `signals.csv`。也可以在参数中设置 `Signal CSV path` 并开启 `Auto load signal CSV`，插件会在文件修改后自动刷新。
+
+信号 CSV 字段：
+
+```csv
+signal_id,symbol,timeframe,side,signal_time,order_time,entry_price,stop_price,target_price,expire_time,strategy_name,params,note
+```
+
+导入时会校验：
+
+- `symbol` 必须匹配当前图表品种
+- `timeframe` 必须匹配当前图表周期
+- `entry_price`、`stop_price`、`target_price` 必须落在当前品种 tick size 上
+- 单个文件内 `signal_id` 不能重复
+
+Phase 1 只画图，不提交订单。信号会以挂单区间显示在图上，备注中包含 `signal_time`、`order_time`、`expire_time`、策略名、参数和 note。
 
 ## 存储
 

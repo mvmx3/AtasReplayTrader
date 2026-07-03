@@ -10,6 +10,7 @@
 - 拆出交易定价和基础回测评估逻辑。
 - 拆出 JSON 存储。
 - 拆出 CSV 导出/恢复导入。
+- 新增研究端信号订单 CSV 协议解析，用于 Phase 1 只画图信号接入。
 - 拆出 ATAS 统计格式 Excel 导出。
 - 删除截图导出和截图增强 Excel 相关职责。
 - 增加轻量测试项目，覆盖交易规则、CSV roundtrip、JSON store、ATAS xlsx 包结构。
@@ -100,6 +101,7 @@ src/AtasReplayTrader.Core/Domain/
 
 - `ReplayTrade`
 - `ReplayCandle`
+- `SignalOrder`
 - `StoreState`
 - `TradeTags`
 - `TradeSide`
@@ -174,6 +176,7 @@ src/AtasReplayTrader.Core/ImportExport/
 当前包含：
 
 - `ReplayTradeCsv`
+- `SignalOrderCsv`
 - `AtasWorkbookExporter`
 
 #### ReplayTradeCsv
@@ -189,6 +192,20 @@ src/AtasReplayTrader.Core/ImportExport/
 - CSV 是复盘数据和恢复导入的主格式。
 - 新增需要恢复的字段时，必须同步更新 CSV headers、fields、read 逻辑和 roundtrip 测试。
 - 标签使用 `replayTags` 作为恢复列，导出显示列为 `tags`，多个标签用英文分号连接，例如 `突破;回踩`。
+
+#### SignalOrderCsv
+
+用途：
+
+- 读取研究端导出的 `signals.csv`。
+- 固定 Phase 1 信号字段：`signal_id`、`symbol`、`timeframe`、`side`、`signal_time`、`order_time`、`entry_price`、`stop_price`、`target_price`、`expire_time`、`strategy_name`、`params`、`note`。
+- 只负责协议解析和基础校验，不依赖 ATAS API，也不触发下单。
+
+约定：
+
+- `signal_id` 在单个文件内必须唯一。
+- `side` 支持 `Long`/`Short`、`Buy`/`Sell`、`多`/`空`。
+- 当前图表品种、周期和 tick size 校验由 `ReplayTradeJournalIndicator` 负责。
 
 #### AtasWorkbookExporter
 
@@ -216,6 +233,7 @@ src/AtasReplayTrader.Core/ImportExport/
 
 ```text
 CSV: 复盘日志 + 恢复导入
+Signal CSV: 研究端订单计划 + 图上展示
 ATAS Excel: 对接 ATAS 统计格式
 ```
 
@@ -285,6 +303,12 @@ dotnet build src/AtasReplayTrader/AtasReplayTrader.csproj
 
 修改 CSV 导出列:
   ImportExport/ReplayTradeCsv.cs
+  tests/AtasReplayTrader.Tests
+
+修改研究信号 CSV:
+  Domain/SignalOrder.cs
+  ImportExport/SignalOrderCsv.cs
+  ReplayTradeJournalIndicator.cs
   tests/AtasReplayTrader.Tests
 
 修改 ATAS Excel:

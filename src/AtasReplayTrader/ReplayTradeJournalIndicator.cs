@@ -55,6 +55,8 @@ public class ReplayTradeJournalIndicator : Indicator
     private PendingManualTarget? _pendingManualTarget;
     private int _lastCalculatedBar = -1;
     private bool _showStatisticsPanel;
+    private DateTime? _lastSignalCsvWriteTimeUtc;
+    private string _lastSignalCsvPathLoaded = string.Empty;
     private string _lastMessage = "XButton1 price, XButton2 side, Alt+Q/W/E mode";
 
     [DisplayName("Side")]
@@ -107,6 +109,11 @@ public class ReplayTradeJournalIndicator : Indicator
     [DisplayName("ATAS export symbol")]
     public string AtasExportSymbol { get; set; } = string.Empty;
 
+    [DisplayName("Signal CSV path")]
+    public string SignalCsvPath { get; set; } = string.Empty;
+
+    [DisplayName("Auto load signal CSV")]
+    public bool AutoLoadSignalCsv { get; set; }
 
     [DisplayName("Panel opacity")]
     [Range(0, 255)]
@@ -148,7 +155,10 @@ public class ReplayTradeJournalIndicator : Indicator
             _barsByTime.Add((candle.Time, bar));
 
         if (bar == CurrentBar - 1)
+        {
             UpdateUnfinishedTrades();
+            TryAutoLoadSignalCsv();
+        }
     }
 
     protected override void OnRecalculate()
@@ -279,13 +289,17 @@ public class ReplayTradeJournalIndicator : Indicator
         var chartHigh = Math.Max(container.High, container.Low);
         var chartLow = Math.Min(container.High, container.Low);
         var trades = LoadTradesForInstrument();
+        var signals = LoadSignalsForInstrument();
 
         foreach (var trade in trades)
             DrawTrade(context, area, chartHigh, chartLow, trade);
 
+        foreach (var signal in signals)
+            DrawTrade(context, area, chartHigh, chartLow, BuildSignalPreviewTrade(signal));
+
         DrawPendingLimit(context, area, chartHigh, chartLow);
         DrawPendingManualTarget(context, area, chartHigh, chartLow);
-        DrawToolbar(context, area, trades);
+        DrawToolbar(context, area, trades, signals.Count);
         DrawStatisticsPanel(context, area, trades);
     }
 
@@ -355,6 +369,9 @@ public class ReplayTradeJournalIndicator : Indicator
                 break;
             case "import":
                 ImportCsv();
+                break;
+            case "import-signal":
+                ImportSignalCsv();
                 break;
             case "note":
                 EditSelectedTradeNotes();
@@ -880,10 +897,10 @@ public class ReplayTradeJournalIndicator : Indicator
         context.DrawString("Click target", font, targetColor, x1 + 6, Math.Min(entryY, stopY) - 18);
     }
 
-    private void DrawToolbar(RenderContext context, Rectangle area, IReadOnlyList<ReplayTrade> trades)
+    private void DrawToolbar(RenderContext context, Rectangle area, IReadOnlyList<ReplayTrade> trades, int signalCount)
     {
         var font = new RenderFont(UiFontFamily, 10);
-        const int toolbarWidth = 1320;
+        const int toolbarWidth = 1410;
         var x = Math.Max(area.Left + 8, area.Left + (area.Width - toolbarWidth) / 2);
         var y = area.Top + 8 + 2 * (28 + 4);
         const int height = 28;
@@ -935,6 +952,8 @@ public class ReplayTradeJournalIndicator : Indicator
         x += gap;
         x = DrawButton(context, font, "import", "Import", x, y, 76, height, false);
         x += gap;
+        x = DrawButton(context, font, "import-signal", "Signal", x, y, 72, height, false);
+        x += gap;
         x = DrawButton(context, font, "note", "Note", x, y, 60, height, false);
         x += gap;
         x = DrawButton(context, font, "clear", "Clear", x, y, 62, height, false, Color.FromArgb(170, 95, 45, 45));
@@ -945,7 +964,7 @@ public class ReplayTradeJournalIndicator : Indicator
         x = DrawButton(context, font, "stats", statsText, x, y, 150, height, _showStatisticsPanel);
         x += gap;
         statusWidth = Math.Max(260, area.Right - x - 8);
-        DrawPanel(context, font, $"X1 {MouseActionLabel(XButton1Action)} | X2 {MouseActionLabel(XButton2Action)} | {_lastMessage}", x, y, statusWidth, height);
+        DrawPanel(context, font, $"Signals {signalCount} | X1 {MouseActionLabel(XButton1Action)} | X2 {MouseActionLabel(XButton2Action)} | {_lastMessage}", x, y, statusWidth, height);
     }
 
     private int DrawButton(RenderContext context, RenderFont font, string key, string text, int x, int y, int width, int height, bool active, Color? fill = null)
@@ -1354,11 +1373,17 @@ public class ReplayTradeJournalIndicator : Indicator
         {
             var state = LoadStateNoLock();
             deleted = state.Trades.RemoveAll(x => x.Id == _selectedTradeId) > 0;
+            if (!deleted && _selectedTradeId.StartsWith("signal:", StringComparison.Ordinal))
+            {
+                var signalId = _selectedTradeId["signal:".Length..];
+                deleted = state.Signals.RemoveAll(x => x.SignalId == signalId) > 0;
+            }
+
             SaveStateNoLock(state);
         }
 
         if (deleted)
-            _lastMessage = "Deleted selected trade";
+            _lastMessage = "Deleted selected item";
 
         _selectedTradeId = null;
         return deleted;
@@ -1372,13 +1397,14 @@ public class ReplayTradeJournalIndicator : Indicator
             var instrument = InstrumentKey();
             var timeFrame = CurrentTimeFrame();
             state.Trades.RemoveAll(x => x.Instrument == instrument && x.TimeFrame == timeFrame);
+            state.Signals.RemoveAll(x => x.Symbol == instrument && x.TimeFrame == timeFrame);
             SaveStateNoLock(state);
         }
 
         _pendingLimit = null;
         _pendingManualTarget = null;
         _selectedTradeId = null;
-        _lastMessage = "Cleared instrument trades";
+        _lastMessage = "Cleared instrument trades and signals";
     }
 
     private List<ReplayTrade> LoadTradesForInstrument()
@@ -1392,6 +1418,77 @@ public class ReplayTradeJournalIndicator : Indicator
                 .OrderBy(x => x.SignalTime)
                 .ToList();
         }
+    }
+
+    private List<SignalOrder> LoadSignalsForInstrument()
+    {
+        lock (StoreSync)
+        {
+            var instrument = InstrumentKey();
+            var timeFrame = CurrentTimeFrame();
+            return LoadStateNoLock().Signals
+                .Where(x => x.Symbol == instrument && x.TimeFrame == timeFrame)
+                .OrderBy(x => x.OrderTime)
+                .ToList();
+        }
+    }
+
+    private ReplayTrade BuildSignalPreviewTrade(SignalOrder signal)
+    {
+        var riskPoints = Math.Abs(signal.EntryPrice - signal.StopPrice);
+        var rewardRiskRatio = riskPoints <= 0
+            ? 0
+            : RoundDisplay(Math.Abs(signal.TargetPrice - signal.EntryPrice) / riskPoints);
+
+        return new ReplayTrade
+        {
+            Id = $"signal:{signal.SignalId}",
+            Instrument = signal.Symbol,
+            TimeFrame = signal.TimeFrame,
+            Side = signal.Side,
+            Mode = EntryMode.Limit,
+            Result = TradeResult.Open,
+            SignalTime = signal.OrderTime,
+            SignalBar = ResolveBar(signal.OrderTime),
+            EntryTime = signal.OrderTime,
+            ExitTime = signal.ExpireTime,
+            EntryPrice = signal.EntryPrice,
+            StopPrice = signal.StopPrice,
+            TargetPrice = signal.TargetPrice,
+            Lots = Lots,
+            PointValue = PointValue,
+            RiskPoints = riskPoints,
+            RewardRiskRatio = rewardRiskRatio,
+            TargetMode = TargetMode.ManualTarget,
+            TimeZone = string.IsNullOrWhiteSpace(TimeZoneLabel) ? "UTC+8" : TimeZoneLabel.Trim(),
+            CreatedAt = signal.SignalTime,
+            Tags = BuildSignalTags(signal),
+            Note1 = $"signal {signal.SignalId}",
+            Note2 = $"signal_time {FormatAuditTime(signal.SignalTime)} | order_time {FormatAuditTime(signal.OrderTime)}",
+            Note3 = BuildSignalNote(signal)
+        };
+    }
+
+    private static List<string> BuildSignalTags(SignalOrder signal)
+    {
+        var tags = new List<string> { "signal" };
+        if (!string.IsNullOrWhiteSpace(signal.StrategyName))
+            tags.Add(signal.StrategyName.Trim());
+
+        return TradeTags.Normalize(tags);
+    }
+
+    private static string BuildSignalNote(SignalOrder signal)
+    {
+        var parts = new List<string>();
+        if (signal.ExpireTime.HasValue)
+            parts.Add($"expire {FormatAuditTime(signal.ExpireTime.Value)}");
+        if (!string.IsNullOrWhiteSpace(signal.Params))
+            parts.Add($"params {signal.Params.Trim()}");
+        if (!string.IsNullOrWhiteSpace(signal.Note))
+            parts.Add(signal.Note.Trim());
+
+        return string.Join(" | ", parts);
     }
 
     private StoreState LoadStateNoLock()
@@ -1549,6 +1646,135 @@ public class ReplayTradeJournalIndicator : Indicator
         {
             _lastMessage = $"Import failed: {ex.Message}";
         }
+    }
+
+    private void ImportSignalCsv()
+    {
+        try
+        {
+            var importPath = BrowseSignalCsvPath();
+            if (string.IsNullOrWhiteSpace(importPath))
+                return;
+
+            SignalCsvPath = importPath;
+            ImportSignalCsvPath(importPath, isAutoLoad: false);
+        }
+        catch (Exception ex)
+        {
+            _lastMessage = $"Signal import failed: {ex.Message}";
+        }
+    }
+
+    private void TryAutoLoadSignalCsv()
+    {
+        if (!AutoLoadSignalCsv)
+            return;
+
+        var path = NormalizePath(SignalCsvPath);
+        if (string.IsNullOrWhiteSpace(path))
+            return;
+
+        try
+        {
+            if (!File.Exists(path))
+            {
+                _lastMessage = $"Signal auto load waiting: {path}";
+                return;
+            }
+
+            var lastWrite = File.GetLastWriteTimeUtc(path);
+            if (string.Equals(path, _lastSignalCsvPathLoaded, StringComparison.OrdinalIgnoreCase) &&
+                _lastSignalCsvWriteTimeUtc == lastWrite)
+            {
+                return;
+            }
+
+            _lastSignalCsvPathLoaded = path;
+            _lastSignalCsvWriteTimeUtc = lastWrite;
+            ImportSignalCsvPath(path, isAutoLoad: true);
+        }
+        catch (Exception ex)
+        {
+            _lastMessage = $"Signal auto load failed: {ex.Message}";
+        }
+    }
+
+    private void ImportSignalCsvPath(string path, bool isAutoLoad)
+    {
+        path = NormalizePath(path);
+        var importedSignals = SignalOrderCsv.ReadFromFile(path);
+        if (importedSignals.Count == 0)
+        {
+            _lastMessage = "Signal import failed: no signals found";
+            return;
+        }
+
+        var instrument = InstrumentKey();
+        var timeFrame = CurrentTimeFrame();
+        var badInstrument = importedSignals.FirstOrDefault(x => !string.Equals(x.Symbol, instrument, StringComparison.Ordinal));
+        if (badInstrument is not null)
+        {
+            _lastMessage = $"Signal import failed: symbol mismatch. File={badInstrument.Symbol}, Chart={instrument}";
+            return;
+        }
+
+        var badTimeFrame = importedSignals.FirstOrDefault(x => !string.Equals(x.TimeFrame, timeFrame, StringComparison.Ordinal));
+        if (badTimeFrame is not null)
+        {
+            _lastMessage = $"Signal import failed: timeframe mismatch. File={badTimeFrame.TimeFrame}, Chart={timeFrame}";
+            return;
+        }
+
+        var badTick = importedSignals.FirstOrDefault(x =>
+            !IsOnTick(x.EntryPrice) ||
+            !IsOnTick(x.StopPrice) ||
+            !IsOnTick(x.TargetPrice));
+        if (badTick is not null)
+        {
+            _lastMessage = $"Signal import failed: price not on tick. Signal={badTick.SignalId}, Tick={InstrumentTickSize():0.########}";
+            return;
+        }
+
+        lock (StoreSync)
+        {
+            var state = LoadStateNoLock();
+            state.Signals.RemoveAll(x => x.Symbol == instrument && x.TimeFrame == timeFrame);
+            state.Signals.AddRange(importedSignals.OrderBy(x => x.OrderTime));
+            SaveStateNoLock(state);
+        }
+
+        _pendingLimit = null;
+        _pendingManualTarget = null;
+        _selectedTradeId = null;
+        var prefix = isAutoLoad ? "Auto loaded" : "Imported";
+        _lastMessage = $"{prefix} {importedSignals.Count} signals: {ToExportPath(path)}";
+    }
+
+    private string? BrowseSignalCsvPath()
+    {
+        using var owner = new WinForms.Form
+        {
+            TopMost = true,
+            ShowInTaskbar = false,
+            StartPosition = WinForms.FormStartPosition.CenterScreen,
+            Width = 1,
+            Height = 1,
+            Opacity = 0
+        };
+
+        using var dialog = new WinForms.OpenFileDialog
+        {
+            Title = "Import signal order CSV",
+            Filter = "CSV files (*.csv)|*.csv|All files (*.*)|*.*",
+            CheckFileExists = true,
+            Multiselect = false,
+            InitialDirectory = ExistingDirectoryOrDesktop(string.IsNullOrWhiteSpace(SignalCsvPath) ? ExportRoot() : NormalizePath(SignalCsvPath))
+        };
+
+        owner.Show();
+        return dialog.ShowDialog(owner) == WinForms.DialogResult.OK
+            ? dialog.FileName
+            : null;
     }
 
     private string? BrowseImportCsvPath()
@@ -2220,6 +2446,13 @@ public class ReplayTradeJournalIndicator : Indicator
             : Path.Combine(dataPath, "ReplayTradeJournal");
     }
 
+    private static string NormalizePath(string? path)
+    {
+        return string.IsNullOrWhiteSpace(path)
+            ? string.Empty
+            : Environment.ExpandEnvironmentVariables(path.Trim().Trim('"'));
+    }
+
     private static string ExistingDirectoryOrDesktop(string path)
     {
         path = Environment.ExpandEnvironmentVariables(path.Trim().Trim('"'));
@@ -2270,6 +2503,11 @@ public class ReplayTradeJournalIndicator : Indicator
             return price;
 
         return Math.Round(price / tick, MidpointRounding.AwayFromZero) * tick;
+    }
+
+    private bool IsOnTick(decimal price)
+    {
+        return RoundToTick(price) == price;
     }
 
     private static decimal RoundDisplay(decimal value) => Math.Round(value, 8, MidpointRounding.AwayFromZero);
@@ -2346,6 +2584,11 @@ public class ReplayTradeJournalIndicator : Indicator
         TradeResult.NoFill => "no fill",
         _ => "open"
     };
+
+    private static string FormatAuditTime(DateTime value)
+    {
+        return value.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture);
+    }
 
     private static IReadOnlyList<string> FormatDisplayLines(ReplayTrade trade)
     {
