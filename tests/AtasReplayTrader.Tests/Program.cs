@@ -13,6 +13,7 @@ var tests = new (string Name, Action Run)[]
     ("trade tags normalize and filter", TradeTagsNormalizeAndFilter),
     ("signal csv parses order plan", SignalCsvParsesOrderPlan),
     ("signal csv parses atas signal v1", SignalCsvParsesAtasSignalV1),
+    ("signal csv builds atas signal v1", SignalCsvBuildsAtasSignalV1),
     ("signal csv rejects duplicate ids", SignalCsvRejectsDuplicateIds),
     ("csv roundtrip preserves restore fields", CsvRoundtripPreservesRestoreFields),
     ("store saves and loads json", StoreSavesAndLoadsJson),
@@ -273,6 +274,60 @@ static void SignalCsvParsesAtasSignalV1()
     AssertEqual(false, signal.SameBarEntry);
     AssertEqual("{\"lookback\":5,\"entry_model\":\"directional_touch\"}", signal.Params);
     AssertEqual("Asia/Shanghai", signal.NoteTimeZone);
+}
+
+static void SignalCsvBuildsAtasSignalV1()
+{
+    var signal = new SignalOrder
+    {
+        SignalId = "roundtrip",
+        SchemaVersion = "atas-signal-v1",
+        RecordType = "historical_backtest",
+        Symbol = "GC",
+        TimeFrame = "M15",
+        StrategyName = "zone_flip_total_noadd_block",
+        Candidate = "zone_flip_total",
+        TimePolicy = "cutoff21_flat22",
+        Split = "validation",
+        Side = TradeSide.Short,
+        Direction = "down",
+        SignalTimeUtc = new DateTime(2025, 6, 3, 1, 0, 0, DateTimeKind.Utc),
+        OrderTimeUtc = new DateTime(2025, 6, 3, 1, 15, 0, DateTimeKind.Utc),
+        EntryPrice = 3393.0m,
+        StopPrice = 3396.5m,
+        TargetPrice = 3384.25m,
+        SignalValidForExecution = false,
+        Status = "loss",
+        ExpectedEntryTimeUtc = new DateTime(2025, 6, 3, 1, 15, 0, DateTimeKind.Utc),
+        ExpectedExitTimeUtc = new DateTime(2025, 6, 3, 1, 30, 0, DateTimeKind.Utc),
+        ExpectedExitReason = "natural",
+        ExpectedExitPrice = 3396.5m,
+        ExpectedPnlTicks = -35m,
+        ExpectedRMultiple = -1m,
+        RiskTicks = 35m,
+        TargetR = 2.5m,
+        ZoneId = "351",
+        StopZoneId = "49",
+        DominantSide = "B",
+        DominantSize = 202m,
+        TotalSize = 259m,
+        OrderToEntryMinutes = 0,
+        SameBarEntry = true,
+        Params = "{\"lookback\":5,\"entry_model\":\"directional_touch\"}",
+        NoteTimeZone = "Asia/Shanghai",
+        Note = "historical_draw_only; tz=Asia/Shanghai"
+    };
+
+    var csv = SignalOrderCsv.Build(new[] { signal });
+    var restored = SignalOrderCsv.Read(csv);
+
+    AssertEqual(1, restored.Count);
+    AssertEqual(signal.SignalId, restored[0].SignalId);
+    AssertEqual(signal.Side, restored[0].Side);
+    AssertEqual(signal.SignalTimeUtc, restored[0].SignalTimeUtc);
+    AssertEqual(new DateTime(2025, 6, 3, 9, 0, 0), restored[0].SignalTime);
+    AssertEqual(signal.Params, restored[0].Params);
+    AssertEqual(signal.SameBarEntry, restored[0].SameBarEntry);
 }
 
 static void SignalCsvRejectsDuplicateIds()

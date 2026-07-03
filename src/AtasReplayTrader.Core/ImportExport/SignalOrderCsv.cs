@@ -6,6 +6,17 @@ namespace AtasReplayTrader;
 
 public static class SignalOrderCsv
 {
+    public static string Build(IEnumerable<SignalOrder> signals)
+    {
+        var sb = new StringBuilder();
+        sb.AppendLine(string.Join(",", Headers().Select(EscapeCsv)));
+
+        foreach (var signal in signals)
+            sb.AppendLine(string.Join(",", Fields(signal).Select(EscapeCsv)));
+
+        return sb.ToString();
+    }
+
     public static List<SignalOrder> ReadFromFile(string path)
     {
         return Read(File.ReadAllText(path, Encoding.UTF8));
@@ -129,6 +140,96 @@ public static class SignalOrderCsv
         }
 
         return signals;
+    }
+
+    private static IReadOnlyList<string> Headers()
+    {
+        return new[]
+        {
+            "signal_id",
+            "schema_version",
+            "record_type",
+            "symbol",
+            "timeframe",
+            "strategy_name",
+            "candidate",
+            "time_policy",
+            "split",
+            "side",
+            "direction",
+            "signal_time_utc",
+            "order_time_utc",
+            "entry_price",
+            "stop_price",
+            "target_price",
+            "expire_time_utc",
+            "signal_valid_for_execution",
+            "status",
+            "expected_entry_time_utc",
+            "expected_exit_time_utc",
+            "expected_exit_reason",
+            "expected_exit_price",
+            "expected_pnl_ticks",
+            "expected_r_multiple",
+            "risk_ticks",
+            "target_r",
+            "zone_id",
+            "zone_time_utc",
+            "stop_zone_id",
+            "dominant_side",
+            "dominant_size",
+            "total_size",
+            "order_to_entry_min",
+            "same_bar_entry",
+            "params",
+            "note_timezone",
+            "note"
+        };
+    }
+
+    private static IReadOnlyList<string> Fields(SignalOrder signal)
+    {
+        return new[]
+        {
+            signal.SignalId,
+            signal.SchemaVersion,
+            signal.RecordType,
+            signal.Symbol,
+            signal.TimeFrame,
+            signal.StrategyName,
+            signal.Candidate,
+            signal.TimePolicy,
+            signal.Split,
+            signal.Side.ToString(),
+            signal.Direction,
+            FormatUtc(signal.SignalTimeUtc),
+            FormatUtc(signal.OrderTimeUtc),
+            FormatDecimal(signal.EntryPrice),
+            FormatDecimal(signal.StopPrice),
+            FormatDecimal(signal.TargetPrice),
+            FormatUtc(signal.ExpireTimeUtc),
+            FormatBool(signal.SignalValidForExecution),
+            signal.Status,
+            FormatUtc(signal.ExpectedEntryTimeUtc),
+            FormatUtc(signal.ExpectedExitTimeUtc),
+            signal.ExpectedExitReason,
+            FormatOptionalDecimal(signal.ExpectedExitPrice),
+            FormatOptionalDecimal(signal.ExpectedPnlTicks),
+            FormatOptionalDecimal(signal.ExpectedRMultiple),
+            FormatOptionalDecimal(signal.RiskTicks),
+            FormatOptionalDecimal(signal.TargetR),
+            signal.ZoneId,
+            FormatUtc(signal.ZoneTimeUtc),
+            signal.StopZoneId,
+            signal.DominantSide,
+            FormatOptionalDecimal(signal.DominantSize),
+            FormatOptionalDecimal(signal.TotalSize),
+            signal.OrderToEntryMinutes?.ToString(CultureInfo.InvariantCulture) ?? string.Empty,
+            FormatBool(signal.SameBarEntry),
+            signal.Params,
+            signal.NoteTimeZone,
+            signal.Note
+        };
     }
 
     private static List<string[]> ParseRecords(string text)
@@ -327,5 +428,39 @@ public static class SignalOrderCsv
 
             return TimeZoneInfo.Local;
         }
+    }
+
+    private static string EscapeCsv(string value)
+    {
+        if (!value.Contains(',') && !value.Contains('"') && !value.Contains('\n') && !value.Contains('\r'))
+            return value;
+
+        return "\"" + value.Replace("\"", "\"\"") + "\"";
+    }
+
+    private static string FormatUtc(DateTime? value)
+    {
+        if (!value.HasValue)
+            return string.Empty;
+
+        var utc = value.Value.Kind == DateTimeKind.Utc
+            ? value.Value
+            : DateTime.SpecifyKind(value.Value, DateTimeKind.Utc);
+        return utc.ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", CultureInfo.InvariantCulture);
+    }
+
+    private static string FormatDecimal(decimal value)
+    {
+        return value.ToString("0.########", CultureInfo.InvariantCulture);
+    }
+
+    private static string FormatOptionalDecimal(decimal? value)
+    {
+        return value?.ToString("0.########", CultureInfo.InvariantCulture) ?? string.Empty;
+    }
+
+    private static string FormatBool(bool? value)
+    {
+        return value?.ToString().ToLowerInvariant() ?? string.Empty;
     }
 }

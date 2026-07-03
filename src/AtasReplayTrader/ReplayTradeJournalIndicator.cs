@@ -373,6 +373,12 @@ public class ReplayTradeJournalIndicator : Indicator
             case "import-signal":
                 ImportSignalCsv();
                 break;
+            case "export-signal-csv":
+                ExportSignalCsv();
+                break;
+            case "export-signal-atas":
+                ExportSignalAtasExcel();
+                break;
             case "note":
                 EditSelectedTradeNotes();
                 break;
@@ -952,8 +958,6 @@ public class ReplayTradeJournalIndicator : Indicator
         x += gap;
         x = DrawButton(context, font, "import", "Import", x, y, 76, height, false);
         x += gap;
-        x = DrawButton(context, font, "import-signal", "Signal", x, y, 72, height, false);
-        x += gap;
         x = DrawButton(context, font, "note", "Note", x, y, 60, height, false);
         x += gap;
         x = DrawButton(context, font, "clear", "Clear", x, y, 62, height, false, Color.FromArgb(170, 95, 45, 45));
@@ -964,7 +968,20 @@ public class ReplayTradeJournalIndicator : Indicator
         x = DrawButton(context, font, "stats", statsText, x, y, 150, height, _showStatisticsPanel);
         x += gap;
         statusWidth = Math.Max(260, area.Right - x - 8);
-        DrawPanel(context, font, $"Signals {signalCount} | X1 {MouseActionLabel(XButton1Action)} | X2 {MouseActionLabel(XButton2Action)} | {_lastMessage}", x, y, statusWidth, height);
+        DrawPanel(context, font, $"X1 {MouseActionLabel(XButton1Action)} | X2 {MouseActionLabel(XButton2Action)} | {_lastMessage}", x, y, statusWidth, height);
+
+        x = Math.Max(area.Left + 8, area.Left + (area.Width - toolbarWidth) / 2);
+        y += height + gap;
+        x = DrawPanel(context, font, $"Signals {signalCount}", x, y, 92, height);
+        x += gap;
+        x = DrawButton(context, font, "import-signal", "Signal", x, y, 72, height, false);
+        x += gap;
+        x = DrawButton(context, font, "export-signal-csv", "Signal CSV", x, y, 96, height, false);
+        x += gap;
+        x = DrawButton(context, font, "export-signal-atas", "Signal ATAS", x, y, 104, height, false);
+        x += gap;
+        statusWidth = Math.Max(260, area.Right - x - 8);
+        DrawPanel(context, font, "Draw only - no orders", x, y, statusWidth, height);
     }
 
     private int DrawButton(RenderContext context, RenderFont font, string key, string text, int x, int y, int width, int height, bool active, Color? fill = null)
@@ -1439,6 +1456,11 @@ public class ReplayTradeJournalIndicator : Indicator
         var rewardRiskRatio = riskPoints <= 0
             ? 0
             : RoundDisplay(Math.Abs(signal.TargetPrice - signal.EntryPrice) / riskPoints);
+        var result = SignalResult(signal);
+        var exitPrice = signal.ExpectedExitPrice;
+        var pnlMoney = exitPrice.HasValue
+            ? RoundDisplay((exitPrice.Value - signal.EntryPrice) * Direction(signal.Side) * PointValue * Lots)
+            : 0;
 
         return new ReplayTrade
         {
@@ -1447,7 +1469,7 @@ public class ReplayTradeJournalIndicator : Indicator
             TimeFrame = signal.TimeFrame,
             Side = signal.Side,
             Mode = EntryMode.Limit,
-            Result = SignalResult(signal),
+            Result = result,
             SignalTime = signal.OrderTime,
             SignalBar = ResolveBar(signal.OrderTime),
             EntryTime = signal.ExpectedEntryTime ?? signal.OrderTime,
@@ -1455,10 +1477,11 @@ public class ReplayTradeJournalIndicator : Indicator
             EntryPrice = signal.EntryPrice,
             StopPrice = signal.StopPrice,
             TargetPrice = signal.TargetPrice,
-            ExitPrice = signal.ExpectedExitPrice,
+            ExitPrice = exitPrice,
             RMultiple = signal.ExpectedRMultiple ?? 0,
             Lots = Lots,
             PointValue = PointValue,
+            PnlMoney = pnlMoney,
             RiskPoints = riskPoints,
             RewardRiskRatio = signal.ExpectedRMultiple.HasValue && signal.ExpectedRMultiple.Value > 0
                 ? signal.ExpectedRMultiple.Value
@@ -1616,6 +1639,56 @@ public class ReplayTradeJournalIndicator : Indicator
         catch (Exception ex)
         {
             _lastMessage = $"ATAS export failed: {ex.Message}";
+        }
+    }
+
+    private void ExportSignalCsv()
+    {
+        var signals = LoadSignalsForInstrument();
+        if (signals.Count == 0)
+        {
+            _lastMessage = "Signal CSV export failed: no signals";
+            return;
+        }
+
+        try
+        {
+            var path = SignalExportPath();
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            File.WriteAllText(path, SignalOrderCsv.Build(signals), new UTF8Encoding(true));
+            _lastMessage = $"Exported Signal CSV {signals.Count} signals: {path}";
+        }
+        catch (Exception ex)
+        {
+            _lastMessage = $"Signal CSV export failed: {ex.Message}";
+        }
+    }
+
+    private void ExportSignalAtasExcel()
+    {
+        var signals = LoadSignalsForInstrument();
+        var trades = signals
+            .Select(BuildSignalPreviewTrade)
+            .Where(IsCompletedAtasTrade)
+            .OrderBy(x => x.EntryTime ?? x.SignalTime)
+            .ToList();
+
+        if (trades.Count == 0)
+        {
+            _lastMessage = "Signal ATAS export failed: no completed signals";
+            return;
+        }
+
+        try
+        {
+            var path = SignalAtasExportPath();
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            WriteAtasWorkbook(path, trades);
+            _lastMessage = $"Exported Signal ATAS {trades.Count} signals: {path}";
+        }
+        catch (Exception ex)
+        {
+            _lastMessage = $"Signal ATAS export failed: {ex.Message}";
         }
     }
 
@@ -2464,6 +2537,18 @@ public class ReplayTradeJournalIndicator : Indicator
     private string AtasExportPath()
     {
         var fileName = $"ATAS_statistics_replay_{DateTime.Now:yyyyMMdd_HHmmss}.xlsx";
+        return Path.Combine(ExportRoot(), fileName);
+    }
+
+    private string SignalExportPath()
+    {
+        var fileName = $"atas-signals-{DateTime.Now:yyyyMMdd-HHmmss}.csv";
+        return Path.Combine(ExportRoot(), fileName);
+    }
+
+    private string SignalAtasExportPath()
+    {
+        var fileName = $"ATAS_statistics_signals_{DateTime.Now:yyyyMMdd_HHmmss}.xlsx";
         return Path.Combine(ExportRoot(), fileName);
     }
 

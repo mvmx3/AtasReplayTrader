@@ -189,6 +189,12 @@ backtest-trades-before-import-yyyyMMdd-HHmmss.csv
 
 点击 `Signal` 选择研究端导出的 `signals.csv`。也可以在参数中设置 `Signal CSV path` 并开启 `Auto load signal CSV`，插件会在文件修改后自动刷新。
 
+信号相关按钮放在工具栏第三行：
+
+- `Signal`：导入研究端信号 CSV
+- `Signal CSV`：导出当前图表已导入并按 tick 处理后的信号 CSV
+- `Signal ATAS`：把已完成的 historical signals 导出为接近 ATAS 统计格式的工作簿
+
 信号 CSV 字段：
 
 ```csv
@@ -205,6 +211,18 @@ signal_id,schema_version,record_type,symbol,timeframe,strategy_name,candidate,ti
 - 单个文件内 `signal_id` 不能重复
 
 Phase 1 只画图，不提交订单。信号会以挂单区间显示在图上，备注中包含 `signal_time_utc`、`order_time_utc`、`expected_entry_time_utc`、`expected_exit_time_utc`、zone 信息、策略名、参数和 note。
+
+`Signal CSV` 会写出：
+
+```text
+atas-signals-yyyyMMdd-HHmmss.csv
+```
+
+`Signal ATAS` 会写出：
+
+```text
+ATAS_statistics_signals_yyyyMMdd_HHmmss.xlsx
+```
 
 ## 存储
 
