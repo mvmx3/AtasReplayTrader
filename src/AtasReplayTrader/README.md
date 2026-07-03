@@ -201,7 +201,7 @@ signal_id,schema_version,record_type,symbol,timeframe,strategy_name,candidate,ti
 
 - `symbol` 必须匹配当前图表品种；例如 `GC` 可以匹配当前 GC 合约名
 - `timeframe` 必须匹配当前图表周期
-- `entry_price`、`stop_price`、`target_price` 如果没有落在当前品种 tick size 上，会在状态栏提示 off-tick 数量，但仍然导入画图
+- `entry_price`、`stop_price`、`target_price` 如果没有落在当前品种 tick size 上，会按当前品种 tick size 向上取整后导入画图，并在状态栏提示数量
 - 单个文件内 `signal_id` 不能重复
 
 Phase 1 只画图，不提交订单。信号会以挂单区间显示在图上，备注中包含 `signal_time_utc`、`order_time_utc`、`expected_entry_time_utc`、`expected_exit_time_utc`、zone 信息、策略名、参数和 note。

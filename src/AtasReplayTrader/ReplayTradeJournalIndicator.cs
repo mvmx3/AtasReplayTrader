@@ -1782,6 +1782,9 @@ public class ReplayTradeJournalIndicator : Indicator
             !IsOnTick(x.StopPrice) ||
             !IsOnTick(x.TargetPrice));
 
+        foreach (var signal in importedSignals)
+            RoundSignalPricesUpToTick(signal);
+
         lock (StoreSync)
         {
             var state = LoadStateNoLock();
@@ -1796,7 +1799,7 @@ public class ReplayTradeJournalIndicator : Indicator
         var prefix = isAutoLoad ? "Auto loaded" : "Imported";
         var tickMessage = offTickCount == 0
             ? string.Empty
-            : $" ({offTickCount} off tick {InstrumentTickSize():0.########})";
+            : $" ({offTickCount} rounded up to tick {InstrumentTickSize():0.########})";
         _lastMessage = $"{prefix} {importedSignals.Count} signals{tickMessage}: {ToExportPath(path)}";
     }
 
@@ -2577,6 +2580,25 @@ public class ReplayTradeJournalIndicator : Indicator
     private bool IsOnTick(decimal price)
     {
         return RoundToTick(price) == price;
+    }
+
+    private void RoundSignalPricesUpToTick(SignalOrder signal)
+    {
+        signal.EntryPrice = RoundUpToTick(signal.EntryPrice);
+        signal.StopPrice = RoundUpToTick(signal.StopPrice);
+        signal.TargetPrice = RoundUpToTick(signal.TargetPrice);
+
+        if (signal.ExpectedExitPrice.HasValue)
+            signal.ExpectedExitPrice = RoundUpToTick(signal.ExpectedExitPrice.Value);
+    }
+
+    private decimal RoundUpToTick(decimal price)
+    {
+        var tick = InstrumentTickSize();
+        if (tick <= 0)
+            return price;
+
+        return Math.Ceiling(price / tick) * tick;
     }
 
     private static decimal RoundDisplay(decimal value) => Math.Round(value, 8, MidpointRounding.AwayFromZero);

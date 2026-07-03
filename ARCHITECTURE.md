@@ -207,7 +207,7 @@ src/AtasReplayTrader.Core/ImportExport/
 - `signal_id` 在单个文件内必须唯一。
 - `side` 支持 `Long`/`Short`、`Buy`/`Sell`、`多`/`空`。
 - `*_utc` 时间字段会按 `note_timezone` 转为图表定位时间，UTC 原始时间仍保留在 `SignalOrder` 中用于审计备注。
-- 当前图表品种、周期和 tick size 提示由 `ReplayTradeJournalIndicator` 负责。
+- 当前图表品种、周期和 tick size 处理由 `ReplayTradeJournalIndicator` 负责；信号价格如果出现半 tick，会按当前品种 tick size 向上取整后绘制。
 
 #### AtasWorkbookExporter
 
