@@ -54,6 +54,7 @@ public class ReplayTradeJournalIndicator : Indicator
     private PendingLimit? _pendingLimit;
     private PendingManualTarget? _pendingManualTarget;
     private int _lastCalculatedBar = -1;
+    private bool _showStatisticsPanel;
     private string _lastMessage = "XButton1 price, XButton2 side, Alt+Q/W/E mode";
 
     [DisplayName("Side")]
@@ -284,7 +285,8 @@ public class ReplayTradeJournalIndicator : Indicator
 
         DrawPendingLimit(context, area, chartHigh, chartLow);
         DrawPendingManualTarget(context, area, chartHigh, chartLow);
-        DrawToolbar(context, area, trades.Count);
+        DrawToolbar(context, area, trades);
+        DrawStatisticsPanel(context, area, trades);
     }
 
     private void HandleToolbarButton(string key)
@@ -332,6 +334,10 @@ public class ReplayTradeJournalIndicator : Indicator
                 break;
             case "apply-rr":
                 ApplyBatchRewardRiskRatio();
+                break;
+            case "stats":
+                _showStatisticsPanel = !_showStatisticsPanel;
+                _lastMessage = _showStatisticsPanel ? "Stats panel shown" : "Stats panel hidden";
                 break;
             case "lots-down":
                 Lots = Math.Max(1, Lots - 1);
@@ -874,7 +880,7 @@ public class ReplayTradeJournalIndicator : Indicator
         context.DrawString("Click target", font, targetColor, x1 + 6, Math.Min(entryY, stopY) - 18);
     }
 
-    private void DrawToolbar(RenderContext context, Rectangle area, int tradeCount)
+    private void DrawToolbar(RenderContext context, Rectangle area, IReadOnlyList<ReplayTrade> trades)
     {
         var font = new RenderFont(UiFontFamily, 10);
         const int toolbarWidth = 1320;
@@ -934,7 +940,12 @@ public class ReplayTradeJournalIndicator : Indicator
         x = DrawButton(context, font, "clear", "Clear", x, y, 62, height, false, Color.FromArgb(170, 95, 45, 45));
         x += gap + 8;
         var statusWidth = Math.Max(360, area.Right - x - 8);
-        DrawPanel(context, font, $"{tradeCount} trades | X1 {MouseActionLabel(XButton1Action)} | X2 {MouseActionLabel(XButton2Action)} | {_lastMessage}", x, y, statusWidth, height);
+        var stats = TradeStatistics.Calculate(trades);
+        var statsText = $"Stats  {stats.TradeCount}\u7b14  \u80dc\u7387{stats.WinRate:0.0}%";
+        x = DrawButton(context, font, "stats", statsText, x, y, 150, height, _showStatisticsPanel);
+        x += gap;
+        statusWidth = Math.Max(260, area.Right - x - 8);
+        DrawPanel(context, font, $"X1 {MouseActionLabel(XButton1Action)} | X2 {MouseActionLabel(XButton2Action)} | {_lastMessage}", x, y, statusWidth, height);
     }
 
     private int DrawButton(RenderContext context, RenderFont font, string key, string text, int x, int y, int width, int height, bool active, Color? fill = null)
@@ -971,6 +982,63 @@ public class ReplayTradeJournalIndicator : Indicator
         context.DrawRectangle(new RenderPen(Color.FromArgb(90, 210, 215, 220), 1), rect);
         context.DrawString(text, font, Color.WhiteSmoke, x + 6, y + 6);
         return rect.Right;
+    }
+
+    private void DrawStatisticsPanel(RenderContext context, Rectangle area, IReadOnlyList<ReplayTrade> trades)
+    {
+        if (!_showStatisticsPanel)
+            return;
+
+        var actual = TradeStatistics.Calculate(trades);
+        var previewTrades = BuildBatchPreviewTrades(trades, Math.Clamp(BatchRewardRiskRatio, 0.1m, 20m));
+        var preview = TradeStatistics.Calculate(previewTrades);
+
+        var font = new RenderFont(UiFontFamily, 10);
+        var titleFont = new RenderFont(UiFontFamily, 11);
+        const int width = 430;
+        const int rowHeight = 21;
+        const int padding = 10;
+        var rows = new (string Label, string Actual, string Preview)[]
+        {
+            ("\u4ea4\u6613\u7b14\u6570", actual.TradeCount.ToString(CultureInfo.InvariantCulture), preview.TradeCount.ToString(CultureInfo.InvariantCulture)),
+            ("\u80dc\u7b14\u6570", actual.WinningTrades.ToString(CultureInfo.InvariantCulture), preview.WinningTrades.ToString(CultureInfo.InvariantCulture)),
+            ("\u4e8f\u7b14\u6570", actual.LosingTrades.ToString(CultureInfo.InvariantCulture), preview.LosingTrades.ToString(CultureInfo.InvariantCulture)),
+            ("\u80dc\u7387", FormatPercent(actual.WinRate), FormatPercent(preview.WinRate)),
+            ("\u603b\u76c8\u4e8f", FormatMoney(actual.NetPnl), FormatMoney(preview.NetPnl)),
+            ("\u590f\u666e\u6bd4\u7387", FormatRatio(actual.SharpeRatio), FormatRatio(preview.SharpeRatio)),
+            ("\u6700\u5927\u56de\u64a4", FormatMoney(actual.MaxDrawdown), FormatMoney(preview.MaxDrawdown)),
+            ("\u76c8\u4e8f\u6bd4", FormatRatio(actual.PayoffRatio), FormatRatio(preview.PayoffRatio)),
+            ("\u6700\u5927\u8fde\u8d62", actual.MaxConsecutiveWins.ToString(CultureInfo.InvariantCulture), preview.MaxConsecutiveWins.ToString(CultureInfo.InvariantCulture)),
+            ("\u6700\u5927\u8fde\u4e8f", actual.MaxConsecutiveLosses.ToString(CultureInfo.InvariantCulture), preview.MaxConsecutiveLosses.ToString(CultureInfo.InvariantCulture))
+        };
+
+        var height = padding * 2 + 28 + rowHeight * (rows.Length + 2);
+        var x = Math.Max(area.Left + 8, area.Right - width - 12);
+        var y = area.Top + 8 + 3 * (28 + 4);
+        var rect = new Rectangle(x, y, width, height);
+        context.FillRectangle(Color.FromArgb(Math.Clamp(PanelOpacity, 0, 255), 22, 25, 30), rect);
+        context.DrawRectangle(new RenderPen(Color.FromArgb(150, 225, 230, 235), 1), rect);
+
+        context.DrawString($"Stats   Batch {BatchRewardRiskRatio:0.##} preview", titleFont, Color.WhiteSmoke, x + padding, y + padding);
+
+        var labelX = x + padding;
+        var actualX = x + 160;
+        var previewX = x + 280;
+        var rowY = y + padding + 30;
+        context.DrawString("\u5f53\u524d", font, Color.FromArgb(235, 220, 225, 230), actualX, rowY);
+        context.DrawString("Batch", font, Color.FromArgb(235, 220, 225, 230), previewX, rowY);
+        rowY += rowHeight;
+
+        foreach (var row in rows)
+        {
+            context.DrawString(row.Label, font, Color.FromArgb(225, 205, 210, 216), labelX, rowY);
+            context.DrawString(row.Actual, font, Color.WhiteSmoke, actualX, rowY);
+            context.DrawString(row.Preview, font, Color.WhiteSmoke, previewX, rowY);
+            rowY += rowHeight;
+        }
+
+        var openLine = $"Open {actual.OpenTrades} / NoFill {actual.NoFillTrades}";
+        context.DrawString(openLine, font, Color.FromArgb(220, 185, 190, 196), labelX, rowY + 2);
     }
 
     private void SaveTrade(ReplayTrade trade)
@@ -1065,6 +1133,62 @@ public class ReplayTradeJournalIndicator : Indicator
             ? trade.EntryPrice + riskPoints * rewardRiskRatio
             : trade.EntryPrice - riskPoints * rewardRiskRatio;
         trade.TargetPrice = RoundToTick(trade.TargetPrice);
+    }
+
+    private List<ReplayTrade> BuildBatchPreviewTrades(IReadOnlyList<ReplayTrade> trades, decimal rewardRiskRatio)
+    {
+        var preview = new List<ReplayTrade>(trades.Count);
+        foreach (var trade in trades)
+        {
+            var clone = CloneTrade(trade);
+            if (clone.TargetMode != TargetMode.ManualTarget)
+            {
+                ApplyRewardRiskRatio(clone, rewardRiskRatio);
+                EvaluateTrade(clone, ResolveBar(clone.SignalTime) + 1);
+            }
+
+            preview.Add(clone);
+        }
+
+        return preview;
+    }
+
+    private static ReplayTrade CloneTrade(ReplayTrade trade)
+    {
+        return new ReplayTrade
+        {
+            Id = trade.Id,
+            Instrument = trade.Instrument,
+            TimeFrame = trade.TimeFrame,
+            Side = trade.Side,
+            Mode = trade.Mode,
+            Result = trade.Result,
+            SignalTime = trade.SignalTime,
+            SignalBar = trade.SignalBar,
+            EntryTime = trade.EntryTime,
+            ExitTime = trade.ExitTime,
+            EntryPrice = trade.EntryPrice,
+            StopPrice = trade.StopPrice,
+            TargetPrice = trade.TargetPrice,
+            ExitPrice = trade.ExitPrice,
+            RMultiple = trade.RMultiple,
+            Lots = trade.Lots,
+            PointValue = trade.PointValue,
+            PnlMoney = trade.PnlMoney,
+            MaxFavorablePoints = trade.MaxFavorablePoints,
+            MaxAdversePoints = trade.MaxAdversePoints,
+            MaxFavorableMoney = trade.MaxFavorableMoney,
+            MaxAdverseMoney = trade.MaxAdverseMoney,
+            RiskPoints = trade.RiskPoints,
+            RewardRiskRatio = trade.RewardRiskRatio,
+            TargetMode = trade.TargetMode,
+            TimeZone = trade.TimeZone,
+            CreatedAt = trade.CreatedAt,
+            Tags = TradeTags.Normalize(trade.Tags),
+            Note1 = trade.Note1,
+            Note2 = trade.Note2,
+            Note3 = trade.Note3
+        };
     }
 
     private void EditSelectedTradeNotes()
@@ -2253,6 +2377,12 @@ public class ReplayTradeJournalIndicator : Indicator
             ? value
             : value[..80] + "...";
     }
+
+    private static string FormatPercent(decimal value) => value.ToString("0.00", CultureInfo.InvariantCulture) + "%";
+
+    private static string FormatRatio(decimal value) => value.ToString("0.####", CultureInfo.InvariantCulture);
+
+    private static string FormatMoney(decimal value) => value.ToString("0.00", CultureInfo.InvariantCulture);
 
     private static string FormatPrice(decimal price) => price.ToString("0.########", CultureInfo.InvariantCulture);
 }

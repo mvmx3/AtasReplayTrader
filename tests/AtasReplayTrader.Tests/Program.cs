@@ -9,6 +9,7 @@ var tests = new (string Name, Action Run)[]
     ("market trade wins at target", MarketTradeWinsAtTarget),
     ("limit trade records no fill", LimitTradeRecordsNoFill),
     ("same candle stop is conservative", SameCandleStopIsConservative),
+    ("statistics count completed trades", StatisticsCountCompletedTrades),
     ("trade tags normalize and filter", TradeTagsNormalizeAndFilter),
     ("csv roundtrip preserves restore fields", CsvRoundtripPreservesRestoreFields),
     ("store saves and loads json", StoreSavesAndLoadsJson),
@@ -121,6 +122,42 @@ static void SameCandleStopIsConservative()
     AssertEqual(TradeResult.Loss, trade.Result);
     AssertEqual(98m, trade.ExitPrice);
     AssertEqual(-1m, trade.RMultiple);
+}
+
+static void StatisticsCountCompletedTrades()
+{
+    var signalTime = new DateTime(2026, 1, 1, 9, 30, 0);
+    var win = NewTrade(EntryMode.Market, TradeSide.Long, signalTime);
+    win.Result = TradeResult.Win;
+    win.EntryTime = signalTime;
+    win.ExitTime = signalTime.AddMinutes(1);
+    win.ExitPrice = 102m;
+    win.PnlMoney = 200m;
+
+    var loss = NewTrade(EntryMode.Market, TradeSide.Long, signalTime.AddMinutes(2));
+    loss.Id = "loss";
+    loss.Result = TradeResult.Loss;
+    loss.EntryTime = loss.SignalTime;
+    loss.ExitTime = loss.SignalTime.AddMinutes(1);
+    loss.ExitPrice = 98m;
+    loss.PnlMoney = -200m;
+
+    var open = NewTrade(EntryMode.Market, TradeSide.Long, signalTime.AddMinutes(4));
+    open.Id = "open";
+    open.Result = TradeResult.Open;
+
+    var noFill = NewTrade(EntryMode.Limit, TradeSide.Long, signalTime.AddMinutes(6));
+    noFill.Id = "no-fill";
+    noFill.Result = TradeResult.NoFill;
+
+    var stats = TradeStatistics.Calculate(new[] { win, loss, open, noFill });
+
+    AssertEqual(2, stats.TradeCount);
+    AssertEqual(1, stats.WinningTrades);
+    AssertEqual(1, stats.LosingTrades);
+    AssertEqual(50m, stats.WinRate);
+    AssertEqual(1, stats.OpenTrades);
+    AssertEqual(1, stats.NoFillTrades);
 }
 
 static void CsvRoundtripPreservesRestoreFields()
