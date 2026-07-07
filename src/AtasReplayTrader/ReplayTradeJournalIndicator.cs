@@ -913,7 +913,8 @@ public class ReplayTradeJournalIndicator : Indicator
     {
         var font = new RenderFont(UiFontFamily, 10);
         const int toolbarWidth = 1410;
-        var x = Math.Max(area.Left + 8, area.Left + (area.Width - toolbarWidth) / 2);
+        var rowStartX = Math.Max(area.Left + 8, area.Left + (area.Width - toolbarWidth) / 2);
+        var x = rowStartX;
         var y = area.Top + 8 + 2 * (28 + 4);
         const int height = 28;
         const int gap = 4;
@@ -946,7 +947,7 @@ public class ReplayTradeJournalIndicator : Indicator
         x += gap;
         x = DrawButton(context, font, "apply-rr", "Apply RR", x, y, 82, height, false);
 
-        x = Math.Max(area.Left + 8, area.Left + (area.Width - toolbarWidth) / 2);
+        x = rowStartX;
         y += height + gap;
         x = DrawPanel(context, font, $"Lots {Lots}", x, y, 82, height);
         x += gap;
@@ -968,15 +969,16 @@ public class ReplayTradeJournalIndicator : Indicator
         x += gap;
         x = DrawButton(context, font, "clear", "Clear", x, y, 62, height, false, Color.FromArgb(170, 95, 45, 45));
         x += gap + 8;
-        var statusWidth = Math.Max(360, area.Right - x - 8);
         var stats = TradeStatistics.Calculate(trades);
-        var statsText = $"Stats  {stats.TradeCount}\u7b14  \u80dc\u7387{stats.WinRate:0.0}%";
-        x = DrawButton(context, font, "stats", statsText, x, y, 150, height, _showStatisticsPanel);
-        x += gap;
-        statusWidth = Math.Max(260, area.Right - x - 8);
+        var statsText = $"Stats  {stats.TradeCount}\u7b14  \u80dc\u7387 {stats.WinRate:0.0}%";
+        DrawButton(context, font, "stats", statsText, x, y, Math.Max(230, EstimateToolbarTextWidth(statsText)), height, _showStatisticsPanel);
+
+        x = rowStartX;
+        y += height + gap;
+        var statusWidth = Math.Max(120, area.Right - x - 8);
         DrawPanel(context, font, $"X1 {MouseActionLabel(XButton1Action)} | X2 {MouseActionLabel(XButton2Action)} | {_lastMessage}", x, y, statusWidth, height);
 
-        x = Math.Max(area.Left + 8, area.Left + (area.Width - toolbarWidth) / 2);
+        x = rowStartX;
         y += height + gap;
         x = DrawPanel(context, font, $"Signals {signalCount}", x, y, 92, height);
         x += gap;
@@ -986,7 +988,13 @@ public class ReplayTradeJournalIndicator : Indicator
         x += gap;
         x = DrawButton(context, font, "export-signal-atas", "Signal ATAS", x, y, 104, height, false);
         x += gap;
-        statusWidth = Math.Max(260, area.Right - x - 8);
+        if (area.Right - x - 8 < 260)
+        {
+            x = rowStartX;
+            y += height + gap;
+        }
+
+        statusWidth = Math.Max(120, area.Right - x - 8);
         DrawPanel(context, font, $"Draw only | {_lastMessage}", x, y, statusWidth, height);
     }
 
@@ -1026,6 +1034,12 @@ public class ReplayTradeJournalIndicator : Indicator
         return rect.Right;
     }
 
+    private static int EstimateToolbarTextWidth(string text)
+    {
+        var units = text.Sum(ch => ch < 128 ? 8 : 16);
+        return Math.Clamp(units + 16, 56, 260);
+    }
+
     private void DrawStatisticsPanel(RenderContext context, Rectangle area, IReadOnlyList<ReplayTrade> trades)
     {
         if (!_showStatisticsPanel)
@@ -1056,7 +1070,7 @@ public class ReplayTradeJournalIndicator : Indicator
 
         var height = padding * 2 + 28 + rowHeight * (rows.Length + 2);
         var x = Math.Max(area.Left + 8, area.Right - width - 12);
-        var y = area.Top + 8 + 3 * (28 + 4);
+        var y = area.Top + 8 + 6 * (28 + 4);
         var rect = new Rectangle(x, y, width, height);
         context.FillRectangle(Color.FromArgb(Math.Clamp(PanelOpacity, 0, 255), 22, 25, 30), rect);
         context.DrawRectangle(new RenderPen(Color.FromArgb(150, 225, 230, 235), 1), rect);
