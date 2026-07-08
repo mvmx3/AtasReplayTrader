@@ -55,11 +55,12 @@ public class ReplayTradeJournalIndicator : Indicator
     private string? _selectedTradeId;
     private PendingLimit? _pendingLimit;
     private PendingManualTarget? _pendingManualTarget;
+    private string? _pendingExitBarTradeId;
     private int _lastCalculatedBar = -1;
     private bool _showStatisticsPanel;
     private DateTime? _lastSignalCsvWriteTimeUtc;
     private string _lastSignalCsvPathLoaded = string.Empty;
-    private string _lastMessage = "XButton1 price, XButton2 side, Alt+Q/W/E mode";
+    private string _lastMessage = "XButton1 price, XButton2 side, Alt+Q/W/E/R";
 
     [DisplayName("Side")]
     public TradeSide Side { get; set; } = TradeSide.Long;
@@ -72,6 +73,9 @@ public class ReplayTradeJournalIndicator : Indicator
 
     [DisplayName("Auto side from entry stop")]
     public bool AutoSideFromEntryStop { get; set; } = true;
+
+    [DisplayName("Aggressive entry-bar TP")]
+    public bool AggressiveEntryBarTakeProfit { get; set; }
 
     [DisplayName("XButton1 action")]
     public MouseShortcutAction XButton1Action { get; set; } = MouseShortcutAction.PriceAction;
@@ -171,6 +175,7 @@ public class ReplayTradeJournalIndicator : Indicator
         _selectedTradeId = null;
         _pendingLimit = null;
         _pendingManualTarget = null;
+        _pendingExitBarTradeId = null;
     }
 
     public override bool ProcessKeyDown(System.Windows.Input.KeyEventArgs e)
@@ -223,6 +228,13 @@ public class ReplayTradeJournalIndicator : Indicator
                 return true;
             }
 
+            if (key == Key.R)
+            {
+                BeginExitBarSelection();
+                e.Handled = true;
+                return true;
+            }
+
         }
 
         if (key == Key.Delete)
@@ -240,6 +252,7 @@ public class ReplayTradeJournalIndicator : Indicator
         {
             _pendingLimit = null;
             _pendingManualTarget = null;
+            _pendingExitBarTradeId = null;
             _selectedTradeId = null;
             _lastMessage = "Cancelled";
             e.Handled = true;
@@ -255,6 +268,17 @@ public class ReplayTradeJournalIndicator : Indicator
         if (!string.IsNullOrEmpty(button))
         {
             HandleToolbarButton(button);
+            e.Handled = true;
+            return true;
+        }
+
+        if (_pendingExitBarTradeId is not null)
+        {
+            if (IsMouseButton(e, RenderControlMouseButtons.Left))
+                HandleExitBarClick(e.X);
+            else
+                _lastMessage = "Click exit bar with left mouse or Esc";
+
             e.Handled = true;
             return true;
         }
@@ -384,6 +408,9 @@ public class ReplayTradeJournalIndicator : Indicator
             case "note":
                 EditSelectedTradeNotes();
                 break;
+            case "exit-bar":
+                BeginExitBarSelection();
+                break;
             case "probe-api":
                 ProbeF12Api();
                 break;
@@ -410,6 +437,7 @@ public class ReplayTradeJournalIndicator : Indicator
         Mode = mode;
         _pendingLimit = null;
         _pendingManualTarget = null;
+        _pendingExitBarTradeId = null;
         _lastMessage = $"Mode: {Mode}";
     }
 
@@ -425,6 +453,7 @@ public class ReplayTradeJournalIndicator : Indicator
         TargetPriceMode = mode;
         _pendingLimit = null;
         _pendingManualTarget = null;
+        _pendingExitBarTradeId = null;
         _lastMessage = $"Target: {TargetModeLabel(TargetPriceMode)}";
     }
 
@@ -709,6 +738,16 @@ public class ReplayTradeJournalIndicator : Indicator
                 RecordLoss(trade, entryCandle);
                 maxAdverse = -trade.RiskPoints;
             }
+            else if (AggressiveEntryBarTakeProfit &&
+                     entryCandle is not null &&
+                     TryInferEntryBarTakeProfit(trade, entryCandle))
+            {
+                trade.Result = TradeResult.Win;
+                trade.ExitPrice = trade.TargetPrice;
+                trade.RMultiple = trade.RewardRiskRatio;
+                trade.ExitTime = entryCandle.Time;
+                maxFavorable = trade.RewardRiskRatio * trade.RiskPoints;
+            }
         }
 
         for (var bar = Math.Max(0, exitScanStartBar); bar <= _lastCalculatedBar; bar++)
@@ -791,6 +830,13 @@ public class ReplayTradeJournalIndicator : Indicator
         return isShortBreakoutEntry
             ? candle.Low <= trade.EntryPrice
             : candle.High >= trade.EntryPrice;
+    }
+
+    private static bool TryInferEntryBarTakeProfit(ReplayTrade trade, IndicatorCandle entryCandle)
+    {
+        return trade.Side == TradeSide.Long
+            ? entryCandle.High >= trade.TargetPrice
+            : entryCandle.Low <= trade.TargetPrice;
     }
 
     private static void RecordLoss(ReplayTrade trade, IndicatorCandle candle)
@@ -967,11 +1013,13 @@ public class ReplayTradeJournalIndicator : Indicator
         x += gap;
         x = DrawButton(context, font, "note", "Note", x, y, 60, height, false);
         x += gap;
+        x = DrawButton(context, font, "exit-bar", "Exit R", x, y, 72, height, _pendingExitBarTradeId is not null);
+        x += gap;
         x = DrawButton(context, font, "clear", "Clear", x, y, 62, height, false, Color.FromArgb(170, 95, 45, 45));
         x += gap + 8;
         var stats = TradeStatistics.Calculate(trades);
-        var statsText = $"Stats  {stats.TradeCount}\u7b14  \u80dc\u7387 {stats.WinRate:0.0}%";
-        DrawButton(context, font, "stats", statsText, x, y, Math.Max(230, EstimateToolbarTextWidth(statsText)), height, _showStatisticsPanel);
+        var statsText = $"Stats  {stats.TradeCount}\u7b14  \u591a{stats.LongTrades} \u7a7a{stats.ShortTrades}  \u80dc\u7387 {stats.WinRate:0.0}%";
+        DrawButton(context, font, "stats", statsText, x, y, Math.Max(310, EstimateToolbarTextWidth(statsText)), height, _showStatisticsPanel);
 
         x = rowStartX;
         y += height + gap;
@@ -1057,11 +1105,14 @@ public class ReplayTradeJournalIndicator : Indicator
         var rows = new (string Label, string Actual, string Preview)[]
         {
             ("\u4ea4\u6613\u7b14\u6570", actual.TradeCount.ToString(CultureInfo.InvariantCulture), preview.TradeCount.ToString(CultureInfo.InvariantCulture)),
+            ("\u591a\u5355\u6570\u91cf", actual.LongTrades.ToString(CultureInfo.InvariantCulture), preview.LongTrades.ToString(CultureInfo.InvariantCulture)),
+            ("\u7a7a\u5355\u6570\u91cf", actual.ShortTrades.ToString(CultureInfo.InvariantCulture), preview.ShortTrades.ToString(CultureInfo.InvariantCulture)),
             ("\u80dc\u7b14\u6570", actual.WinningTrades.ToString(CultureInfo.InvariantCulture), preview.WinningTrades.ToString(CultureInfo.InvariantCulture)),
             ("\u4e8f\u7b14\u6570", actual.LosingTrades.ToString(CultureInfo.InvariantCulture), preview.LosingTrades.ToString(CultureInfo.InvariantCulture)),
             ("\u80dc\u7387", FormatPercent(actual.WinRate), FormatPercent(preview.WinRate)),
             ("\u603b\u76c8\u4e8f", FormatMoney(actual.NetPnl), FormatMoney(preview.NetPnl)),
-            ("\u590f\u666e\u6bd4\u7387", FormatRatio(actual.SharpeRatio), FormatRatio(preview.SharpeRatio)),
+            ("\u4ea4\u6613\u590f\u666e", FormatRatio(actual.TradeSharpeRatio), FormatRatio(preview.TradeSharpeRatio)),
+            ("\u65e5\u590f\u666e", FormatRatio(actual.SharpeRatio), FormatRatio(preview.SharpeRatio)),
             ("\u6700\u5927\u56de\u64a4", FormatMoney(actual.MaxDrawdown), FormatMoney(preview.MaxDrawdown)),
             ("\u76c8\u4e8f\u6bd4", FormatRatio(actual.PayoffRatio), FormatRatio(preview.PayoffRatio)),
             ("\u6700\u5927\u8fde\u8d62", actual.MaxConsecutiveWins.ToString(CultureInfo.InvariantCulture), preview.MaxConsecutiveWins.ToString(CultureInfo.InvariantCulture)),
@@ -1247,6 +1298,90 @@ public class ReplayTradeJournalIndicator : Indicator
         };
     }
 
+    private void BeginExitBarSelection()
+    {
+        if (string.IsNullOrWhiteSpace(_selectedTradeId))
+        {
+            _lastMessage = "Select a trade before choosing exit bar";
+            return;
+        }
+
+        if (_selectedTradeId.StartsWith("signal:", StringComparison.Ordinal))
+        {
+            _lastMessage = "Select a replay trade, not a signal";
+            return;
+        }
+
+        lock (StoreSync)
+        {
+            if (LoadStateNoLock().Trades.All(x => x.Id != _selectedTradeId))
+            {
+                _lastMessage = "Selected trade was not found";
+                _selectedTradeId = null;
+                _pendingExitBarTradeId = null;
+                return;
+            }
+        }
+
+        _pendingLimit = null;
+        _pendingManualTarget = null;
+        _pendingExitBarTradeId = _selectedTradeId;
+        _lastMessage = "Click exit bar for selected trade";
+    }
+
+    private void HandleExitBarClick(int x)
+    {
+        if (string.IsNullOrWhiteSpace(_pendingExitBarTradeId))
+            return;
+
+        if (!TryGetBarByX(x, out var bar))
+        {
+            _lastMessage = "No candle bar at click; click another bar or Esc";
+            return;
+        }
+
+        var candles = BuildReplayCandles();
+        if (candles.Count == 0)
+        {
+            _lastMessage = "No candle data";
+            return;
+        }
+
+        var tradeId = _pendingExitBarTradeId;
+        var clearPending = false;
+        var applied = false;
+        var message = string.Empty;
+
+        lock (StoreSync)
+        {
+            var state = LoadStateNoLock();
+            var trade = state.Trades.FirstOrDefault(x => x.Id == tradeId);
+            if (trade is null)
+            {
+                message = "Selected trade was not found";
+                _selectedTradeId = null;
+                clearPending = true;
+            }
+            else
+            {
+                applied = TradeEvaluator.TryApplyManualExitBar(trade, candles, bar, out message);
+                if (applied)
+                {
+                    SaveStateNoLock(state);
+                    _selectedTradeId = trade.Id;
+                    clearPending = true;
+                }
+            }
+        }
+
+        if (clearPending)
+            _pendingExitBarTradeId = null;
+
+        _lastMessage = applied
+            ? $"{message} at bar {bar}"
+            : $"{message}; click another bar or Esc";
+    }
+
     private void EditSelectedTradeNotes()
     {
         if (string.IsNullOrWhiteSpace(_selectedTradeId))
@@ -1422,6 +1557,7 @@ public class ReplayTradeJournalIndicator : Indicator
         if (deleted)
             _lastMessage = "Deleted selected item";
 
+        _pendingExitBarTradeId = null;
         _selectedTradeId = null;
         return deleted;
     }
@@ -1440,6 +1576,7 @@ public class ReplayTradeJournalIndicator : Indicator
 
         _pendingLimit = null;
         _pendingManualTarget = null;
+        _pendingExitBarTradeId = null;
         _selectedTradeId = null;
         _lastMessage = "Cleared instrument trades and signals";
     }
@@ -2673,6 +2810,75 @@ public class ReplayTradeJournalIndicator : Indicator
 
         bar = -1;
         return false;
+    }
+
+    private bool TryGetBarByX(int x, out int bar)
+    {
+        bar = -1;
+        var container = ChartInfo?.PriceChartContainer;
+        if (container is null || _lastCalculatedBar < 0)
+            return false;
+
+        var first = Math.Max(0, container.FirstVisibleBarNumber);
+        var last = Math.Min(_lastCalculatedBar, Math.Max(first, container.LastVisibleBarNumber));
+        if (last < first)
+            return false;
+
+        var bestBar = -1;
+        var bestDistance = int.MaxValue;
+        var minSpacing = int.MaxValue;
+        int? previousX = null;
+
+        for (var candidate = first; candidate <= last; candidate++)
+        {
+            var candidateX = GetXByBarSafe(candidate);
+            if (previousX.HasValue)
+                minSpacing = Math.Min(minSpacing, Math.Abs(candidateX - previousX.Value));
+
+            previousX = candidateX;
+            var distance = Math.Abs(candidateX - x);
+            if (distance >= bestDistance)
+                continue;
+
+            bestDistance = distance;
+            bestBar = candidate;
+        }
+
+        if (bestBar < 0)
+            return false;
+
+        var threshold = minSpacing == int.MaxValue
+            ? 24
+            : Math.Clamp(minSpacing / 2 + 4, 14, 40);
+
+        if (bestDistance > threshold)
+            return false;
+
+        bar = bestBar;
+        return true;
+    }
+
+    private List<ReplayCandle> BuildReplayCandles()
+    {
+        var candles = new List<ReplayCandle>();
+        for (var bar = 0; bar <= _lastCalculatedBar; bar++)
+        {
+            var candle = GetCandle(bar);
+            if (candle is null)
+                continue;
+
+            candles.Add(new ReplayCandle
+            {
+                Bar = bar,
+                Time = candle.Time,
+                Open = candle.Open,
+                High = candle.High,
+                Low = candle.Low,
+                Close = candle.Close
+            });
+        }
+
+        return candles;
     }
 
     private string StorePath()

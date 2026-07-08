@@ -5,6 +5,8 @@ namespace AtasReplayTrader;
 public sealed class TradeStatistics
 {
     public int TradeCount { get; init; }
+    public int LongTrades { get; init; }
+    public int ShortTrades { get; init; }
     public decimal GrossPnl { get; init; }
     public decimal NetPnl { get; init; }
     public decimal MaxDrawdown { get; init; }
@@ -30,6 +32,7 @@ public sealed class TradeStatistics
     public decimal TradesPerDay { get; init; }
     public decimal BestTrade { get; init; }
     public decimal WorstTrade { get; init; }
+    public decimal TradeSharpeRatio { get; init; }
     public decimal SharpeRatio { get; init; }
     public string AverageDuration { get; init; } = string.Empty;
     public int MaxConsecutiveWins { get; init; }
@@ -58,6 +61,7 @@ public sealed class TradeStatistics
         }
 
         var pnls = completed.Select(x => x.PnlMoney).ToList();
+        var tradeReturns = completed.Select(x => x.RMultiple).ToList();
         var wins = pnls.Where(x => x > 0).ToList();
         var losses = pnls.Where(x => x < 0).ToList();
         var daily = completed
@@ -93,6 +97,8 @@ public sealed class TradeStatistics
         return new TradeStatistics
         {
             TradeCount = completed.Count,
+            LongTrades = completed.Count(x => x.Side == TradeSide.Long),
+            ShortTrades = completed.Count(x => x.Side == TradeSide.Short),
             GrossPnl = RoundDisplay(pnls.Sum()),
             NetPnl = RoundDisplay(pnls.Sum()),
             MaxDrawdown = RoundDisplay(maxDrawdown),
@@ -118,6 +124,7 @@ public sealed class TradeStatistics
             TradesPerDay = totalDays == 0 ? 0 : RoundDisplay((decimal)completed.Count / totalDays),
             BestTrade = RoundDisplay(pnls.Max()),
             WorstTrade = RoundDisplay(pnls.Min()),
+            TradeSharpeRatio = CalculateSharpe(tradeReturns),
             SharpeRatio = CalculateSharpe(daily),
             AverageDuration = FormatDuration(completed),
             MaxConsecutiveWins = MaxConsecutive(completed, x => x.PnlMoney > 0),

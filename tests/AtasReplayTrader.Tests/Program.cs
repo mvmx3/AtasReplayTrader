@@ -8,6 +8,14 @@ var tests = new (string Name, Action Run)[]
     ("auto side from entry and stop", AutoSideFromEntryStop),
     ("market trade wins at target", MarketTradeWinsAtTarget),
     ("limit trade records no fill", LimitTradeRecordsNoFill),
+    ("limit entry-bar target is ignored by default", LimitEntryBarTargetIgnoredByDefault),
+    ("aggressive entry-bar target infers win", AggressiveEntryBarTargetInfersWin),
+    ("aggressive entry-bar target allows open-filled short", AggressiveEntryBarTargetAllowsOpenFilledShort),
+    ("aggressive entry-bar target ignores current direction", AggressiveEntryBarTargetIgnoresCurrentDirection),
+    ("aggressive entry-bar target allows open-filled long", AggressiveEntryBarTargetAllowsOpenFilledLong),
+    ("aggressive entry-bar target keeps stop conservative", AggressiveEntryBarTargetKeepsStopConservative),
+    ("manual exit bar keeps stop priority", ManualExitBarKeepsStopPriority),
+    ("manual exit bar rejects before entry", ManualExitBarRejectsBeforeEntry),
     ("same candle stop is conservative", SameCandleStopIsConservative),
     ("statistics count completed trades", StatisticsCountCompletedTrades),
     ("trade tags normalize and filter", TradeTagsNormalizeAndFilter),
@@ -111,6 +119,153 @@ static void LimitTradeRecordsNoFill()
     AssertEqual(0m, trade.RMultiple);
 }
 
+static void LimitEntryBarTargetIgnoredByDefault()
+{
+    var signalTime = new DateTime(2026, 1, 1, 9, 30, 0);
+    var trade = NewTrade(EntryMode.Limit, TradeSide.Long, signalTime);
+    trade.EntryPrice = 99m;
+    var candles = new[]
+    {
+        Candle(0, signalTime, 99m, 101m, 99m, 100m),
+        Candle(1, signalTime.AddMinutes(1), 100.5m, 103m, 98.5m, 101m)
+    };
+
+    TradeEvaluator.Evaluate(trade, candles, scanStartBar: 1);
+
+    AssertEqual(TradeResult.Open, trade.Result);
+    AssertEqual<decimal?>(null, trade.ExitPrice);
+}
+
+static void AggressiveEntryBarTargetInfersWin()
+{
+    var signalTime = new DateTime(2026, 1, 1, 9, 30, 0);
+    var trade = NewTrade(EntryMode.Limit, TradeSide.Long, signalTime);
+    trade.EntryPrice = 99m;
+    var candles = new[]
+    {
+        Candle(0, signalTime, 99m, 101m, 99m, 100m),
+        Candle(1, signalTime.AddMinutes(1), 100.5m, 103m, 98.5m, 101m)
+    };
+
+    TradeEvaluator.Evaluate(trade, candles, scanStartBar: 1, aggressiveEntryBarTakeProfit: true);
+
+    AssertEqual(TradeResult.Win, trade.Result);
+    AssertEqual(102m, trade.ExitPrice);
+    AssertEqual(2m, trade.RMultiple);
+}
+
+static void AggressiveEntryBarTargetAllowsOpenFilledShort()
+{
+    var signalTime = new DateTime(2026, 1, 1, 9, 30, 0);
+    var trade = NewTrade(EntryMode.Limit, TradeSide.Short, signalTime);
+    trade.EntryPrice = 101m;
+    trade.StopPrice = 103m;
+    trade.TargetPrice = 99m;
+    var candles = new[]
+    {
+        Candle(0, signalTime, 102m, 103m, 100m, 100m),
+        Candle(1, signalTime.AddMinutes(1), 101.5m, 102m, 98.5m, 100.5m)
+    };
+
+    TradeEvaluator.Evaluate(trade, candles, scanStartBar: 1, aggressiveEntryBarTakeProfit: true);
+
+    AssertEqual(TradeResult.Win, trade.Result);
+    AssertEqual(99m, trade.ExitPrice);
+}
+
+static void AggressiveEntryBarTargetIgnoresCurrentDirection()
+{
+    var signalTime = new DateTime(2026, 1, 1, 9, 30, 0);
+    var trade = NewTrade(EntryMode.Limit, TradeSide.Long, signalTime);
+    trade.EntryPrice = 99m;
+    var candles = new[]
+    {
+        Candle(0, signalTime, 99m, 101m, 99m, 100m),
+        Candle(1, signalTime.AddMinutes(1), 102.5m, 103m, 98.5m, 101m)
+    };
+
+    TradeEvaluator.Evaluate(trade, candles, scanStartBar: 1, aggressiveEntryBarTakeProfit: true);
+
+    AssertEqual(TradeResult.Win, trade.Result);
+    AssertEqual(102m, trade.ExitPrice);
+}
+
+static void AggressiveEntryBarTargetAllowsOpenFilledLong()
+{
+    var signalTime = new DateTime(2026, 1, 1, 9, 30, 0);
+    var trade = NewTrade(EntryMode.Limit, TradeSide.Long, signalTime);
+    trade.EntryPrice = 99m;
+    var candles = new[]
+    {
+        Candle(0, signalTime, 99m, 101m, 99m, 100m),
+        Candle(1, signalTime.AddMinutes(1), 98.8m, 103m, 98.5m, 101m)
+    };
+
+    TradeEvaluator.Evaluate(trade, candles, scanStartBar: 1, aggressiveEntryBarTakeProfit: true);
+
+    AssertEqual(TradeResult.Win, trade.Result);
+    AssertEqual(102m, trade.ExitPrice);
+}
+
+static void AggressiveEntryBarTargetKeepsStopConservative()
+{
+    var signalTime = new DateTime(2026, 1, 1, 9, 30, 0);
+    var trade = NewTrade(EntryMode.Limit, TradeSide.Long, signalTime);
+    trade.EntryPrice = 99m;
+    var candles = new[]
+    {
+        Candle(0, signalTime, 99m, 101m, 99m, 100m),
+        Candle(1, signalTime.AddMinutes(1), 100.5m, 103m, 97.5m, 101m)
+    };
+
+    TradeEvaluator.Evaluate(trade, candles, scanStartBar: 1, aggressiveEntryBarTakeProfit: true);
+
+    AssertEqual(TradeResult.Loss, trade.Result);
+    AssertEqual(98m, trade.ExitPrice);
+}
+
+static void ManualExitBarKeepsStopPriority()
+{
+    var signalTime = new DateTime(2026, 1, 1, 9, 30, 0);
+    var trade = NewTrade(EntryMode.Limit, TradeSide.Long, signalTime);
+    trade.EntryPrice = 99m;
+    trade.EntryTime = signalTime.AddMinutes(1);
+    var candles = new[]
+    {
+        Candle(0, signalTime, 100m, 101m, 99.5m, 100m),
+        Candle(1, signalTime.AddMinutes(1), 100m, 100.5m, 98.5m, 99.5m),
+        Candle(2, signalTime.AddMinutes(2), 99.5m, 103m, 97.5m, 101m)
+    };
+
+    var applied = TradeEvaluator.TryApplyManualExitBar(trade, candles, exitBar: 2, out var message);
+
+    AssertTrue(applied, message);
+    AssertEqual(TradeResult.Loss, trade.Result);
+    AssertEqual(98m, trade.ExitPrice);
+    AssertEqual(-1m, trade.RMultiple);
+    AssertEqual(signalTime.AddMinutes(2), trade.ExitTime);
+}
+
+static void ManualExitBarRejectsBeforeEntry()
+{
+    var signalTime = new DateTime(2026, 1, 1, 9, 30, 0);
+    var trade = NewTrade(EntryMode.Limit, TradeSide.Long, signalTime);
+    trade.EntryPrice = 99m;
+    trade.EntryTime = signalTime.AddMinutes(2);
+    var candles = new[]
+    {
+        Candle(0, signalTime, 100m, 101m, 99.5m, 100m),
+        Candle(1, signalTime.AddMinutes(1), 100m, 103m, 98.5m, 101m),
+        Candle(2, signalTime.AddMinutes(2), 100m, 101m, 98.5m, 100m)
+    };
+
+    var applied = TradeEvaluator.TryApplyManualExitBar(trade, candles, exitBar: 1, out _);
+
+    AssertTrue(!applied, "manual exit should not apply before entry");
+    AssertEqual(TradeResult.Open, trade.Result);
+    AssertEqual<decimal?>(null, trade.ExitPrice);
+}
+
 static void SameCandleStopIsConservative()
 {
     var signalTime = new DateTime(2026, 1, 1, 9, 30, 0);
@@ -137,14 +292,17 @@ static void StatisticsCountCompletedTrades()
     win.ExitTime = signalTime.AddMinutes(1);
     win.ExitPrice = 102m;
     win.PnlMoney = 200m;
+    win.RMultiple = 2m;
 
     var loss = NewTrade(EntryMode.Market, TradeSide.Long, signalTime.AddMinutes(2));
     loss.Id = "loss";
+    loss.Side = TradeSide.Short;
     loss.Result = TradeResult.Loss;
     loss.EntryTime = loss.SignalTime;
     loss.ExitTime = loss.SignalTime.AddMinutes(1);
     loss.ExitPrice = 98m;
     loss.PnlMoney = -200m;
+    loss.RMultiple = -1m;
 
     var open = NewTrade(EntryMode.Market, TradeSide.Long, signalTime.AddMinutes(4));
     open.Id = "open";
@@ -157,9 +315,13 @@ static void StatisticsCountCompletedTrades()
     var stats = TradeStatistics.Calculate(new[] { win, loss, open, noFill });
 
     AssertEqual(2, stats.TradeCount);
+    AssertEqual(1, stats.LongTrades);
+    AssertEqual(1, stats.ShortTrades);
     AssertEqual(1, stats.WinningTrades);
     AssertEqual(1, stats.LosingTrades);
     AssertEqual(50m, stats.WinRate);
+    AssertTrue(stats.TradeSharpeRatio > 0, "trade sharpe should be available for same-day trades");
+    AssertEqual(0m, stats.SharpeRatio);
     AssertEqual(1, stats.OpenTrades);
     AssertEqual(1, stats.NoFillTrades);
 }
