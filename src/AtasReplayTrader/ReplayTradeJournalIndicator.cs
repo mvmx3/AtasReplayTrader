@@ -59,6 +59,7 @@ public class ReplayTradeJournalIndicator : Indicator
     private string? _pendingExitBarTradeId;
     private int _lastCalculatedBar = -1;
     private bool _showStatisticsPanel;
+    private bool _showReferenceStatisticsPanel;
     private bool _showCurrentTrades = true;
     private bool _showReferenceTrades = true;
     private string _referenceCsvPath = string.Empty;
@@ -378,6 +379,7 @@ public class ReplayTradeJournalIndicator : Indicator
         DrawPendingManualTarget(context, area, chartHigh, chartLow);
         DrawToolbar(context, area, trades, signals.Count);
         DrawStatisticsPanel(context, area, trades);
+        DrawReferenceStatisticsPanel(context, area);
     }
 
     private void HandleToolbarButton(string key)
@@ -429,6 +431,10 @@ public class ReplayTradeJournalIndicator : Indicator
             case "stats":
                 _showStatisticsPanel = !_showStatisticsPanel;
                 _lastMessage = _showStatisticsPanel ? "Stats panel shown" : "Stats panel hidden";
+                break;
+            case "ref-stats":
+                _showReferenceStatisticsPanel = !_showReferenceStatisticsPanel;
+                _lastMessage = _showReferenceStatisticsPanel ? "Ref stats panel shown" : "Ref stats panel hidden";
                 break;
             case "lots-down":
                 Lots = Math.Max(1, Lots - 1);
@@ -1213,7 +1219,20 @@ public class ReplayTradeJournalIndicator : Indicator
         var tradeToggleWidth = Math.Max(148, EstimateToolbarTextWidth(tradeToggleText) + 12);
         x = DrawButton(context, font, "trades-toggle", tradeToggleText, x, y, tradeToggleWidth, height, _showCurrentTrades && trades.Count > 0);
         x += gap + 12;
-        DrawButton(context, font, "ref-clear", "Ref Clear", x, y, 94, height, false);
+        x = DrawButton(context, font, "ref-clear", "Ref Clear", x, y, 94, height, false);
+        x += gap + 12;
+        var refStats = TradeStatistics.Calculate(_referenceTrades);
+        var refStatsText = $"Ref Stats  {refStats.TradeCount}笔  多{refStats.LongTrades} 空{refStats.ShortTrades}  胜率 {refStats.WinRate:0.0}%";
+        DrawButton(
+            context,
+            font,
+            "ref-stats",
+            refStatsText,
+            x,
+            y,
+            Math.Max(330, EstimateToolbarTextWidth(refStatsText) + 12),
+            height,
+            _showReferenceStatisticsPanel);
     }
 
     private int DrawButton(RenderContext context, RenderFont font, string key, string text, int x, int y, int width, int height, bool active, Color? fill = null)
@@ -1263,6 +1282,24 @@ public class ReplayTradeJournalIndicator : Indicator
         if (!_showStatisticsPanel)
             return;
 
+        DrawStatisticsComparisonPanel(context, area, trades, "Stats", placeBesideExistingPanel: false);
+    }
+
+    private void DrawReferenceStatisticsPanel(RenderContext context, Rectangle area)
+    {
+        if (!_showReferenceStatisticsPanel)
+            return;
+
+        DrawStatisticsComparisonPanel(context, area, _referenceTrades, "Ref Stats", placeBesideExistingPanel: _showStatisticsPanel);
+    }
+
+    private void DrawStatisticsComparisonPanel(
+        RenderContext context,
+        Rectangle area,
+        IReadOnlyList<ReplayTrade> trades,
+        string title,
+        bool placeBesideExistingPanel)
+    {
         var actual = TradeStatistics.Calculate(trades);
         var previewTrades = BuildBatchPreviewTrades(trades, Math.Clamp(BatchRewardRiskRatio, 0.1m, 20m));
         var preview = TradeStatistics.Calculate(previewTrades);
@@ -1290,13 +1327,23 @@ public class ReplayTradeJournalIndicator : Indicator
         };
 
         var height = padding * 2 + 28 + rowHeight * (rows.Length + 2);
-        var x = Math.Max(area.Left + 8, area.Right - width - 12);
+        var rightX = Math.Max(area.Left + 8, area.Right - width - 12);
+        var x = rightX;
         var y = area.Top + 8 + 6 * (28 + 4);
+        if (placeBesideExistingPanel)
+        {
+            var besideX = rightX - width - 8;
+            if (besideX >= area.Left + 8)
+                x = besideX;
+            else
+                y += height + 8;
+        }
+
         var rect = new Rectangle(x, y, width, height);
         context.FillRectangle(Color.FromArgb(Math.Clamp(PanelOpacity, 0, 255), 22, 25, 30), rect);
         context.DrawRectangle(new RenderPen(Color.FromArgb(150, 225, 230, 235), 1), rect);
 
-        context.DrawString($"Stats   Batch {BatchRewardRiskRatio:0.##} preview", titleFont, Color.WhiteSmoke, x + padding, y + padding);
+        context.DrawString($"{title}   Batch {BatchRewardRiskRatio:0.##} preview", titleFont, Color.WhiteSmoke, x + padding, y + padding);
 
         var labelX = x + padding;
         var actualX = x + 160;
@@ -2315,6 +2362,7 @@ public class ReplayTradeJournalIndicator : Indicator
         _referenceTrades.Clear();
         _referenceCsvPath = string.Empty;
         _showReferenceTrades = true;
+        _showReferenceStatisticsPanel = false;
         _lastMessage = "Ref cleared";
     }
 

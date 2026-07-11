@@ -209,6 +209,8 @@ backtest-trades-before-import-yyyyMMdd-HHmmss.csv
 
 `Ref Hide (N)` / `Ref Show (N)` 显示已加载的参考交易数量并切换参考层显隐。`Trade Hide (N)` / `Trade Show (N)` 切换当前交易层整体显隐，便于在交易密集时单独查看当前交易或参考交易；隐藏当前交易层不影响统计、Batch RR、导出和存储。`Ref Clear` 只清空参考层。重新点击 `Ref Load` 可以替换参考文件。参考文件必须匹配当前图表的品种和周期，重载指标后需要重新选择。
 
+`Ref Stats` 常驻显示参考交易的笔数、多空数量和胜率。点击后展开与普通 `Stats` 相同的实际值和 Batch 预览，包括交易夏普、日夏普、最大回撤、盈亏比和连续胜负。Ref Batch 预览直接使用工具栏顶部现有的 `Batch RR`，不会增加独立倍数参数，也不会改写参考 CSV 数据。
+
 ## 信号导入
 
 点击 `Signal` 选择研究端导出的 `signals.csv`。也可以在参数中设置 `Signal CSV path` 并开启 `Auto load signal CSV`，插件会在文件修改后自动刷新。
