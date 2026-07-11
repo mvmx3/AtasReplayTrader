@@ -59,6 +59,7 @@ public class ReplayTradeJournalIndicator : Indicator
     private string? _pendingExitBarTradeId;
     private int _lastCalculatedBar = -1;
     private bool _showStatisticsPanel;
+    private bool _showCurrentTrades = true;
     private bool _showReferenceTrades = true;
     private string _referenceCsvPath = string.Empty;
     private DateTime? _lastSignalCsvWriteTimeUtc;
@@ -140,8 +141,14 @@ public class ReplayTradeJournalIndicator : Indicator
     [DisplayName("Selected color")]
     public Color SelectedColor { get; set; } = Color.FromArgb(255, 255, 255, 255);
 
-    [DisplayName("Reference color")]
-    public Color ReferenceColor { get; set; } = Color.FromArgb(255, 65, 190, 225);
+    [DisplayName("Reference profit color")]
+    public Color ReferenceProfitColor { get; set; } = Color.FromArgb(255, 0, 166, 214);
+
+    [DisplayName("Reference risk color")]
+    public Color ReferenceRiskColor { get; set; } = Color.FromArgb(255, 245, 158, 11);
+
+    [DisplayName("Reference entry color")]
+    public Color ReferenceEntryColor { get; set; } = Color.FromArgb(255, 55, 65, 81);
 
     public ReplayTradeJournalIndicator()
         : base(true)
@@ -358,8 +365,11 @@ public class ReplayTradeJournalIndicator : Indicator
                 DrawReferenceTrade(context, area, chartHigh, chartLow, trade);
         }
 
-        foreach (var trade in trades)
-            DrawTrade(context, area, chartHigh, chartLow, trade);
+        if (_showCurrentTrades)
+        {
+            foreach (var trade in trades)
+                DrawTrade(context, area, chartHigh, chartLow, trade);
+        }
 
         foreach (var signal in signals)
             DrawTrade(context, area, chartHigh, chartLow, BuildSignalPreviewTrade(signal));
@@ -442,6 +452,9 @@ public class ReplayTradeJournalIndicator : Indicator
                 break;
             case "ref-toggle":
                 ToggleReferenceTrades();
+                break;
+            case "trades-toggle":
+                ToggleCurrentTrades();
                 break;
             case "ref-clear":
                 ClearReferenceTrades();
@@ -994,24 +1007,60 @@ public class ReplayTradeJournalIndicator : Indicator
         var stopY = PriceToY(trade.StopPrice, visibleHigh, visibleLow, area);
         var targetY = PriceToY(trade.TargetPrice, visibleHigh, visibleLow, area);
         var profitRect = Rectangle.FromLTRB(x1, Math.Min(entryY, targetY), x2, Math.Max(entryY, targetY));
-        var lossRect = Rectangle.FromLTRB(x1, Math.Min(entryY, stopY), x2, Math.Max(entryY, stopY));
-        var outline = Union(profitRect, lossRect);
-        outline.Inflate(2, 2);
+        var riskRect = Rectangle.FromLTRB(x1, Math.Min(entryY, stopY), x2, Math.Max(entryY, stopY));
+        var profitColor = Color.FromArgb(220, ReferenceProfitColor);
+        var riskColor = Color.FromArgb(220, ReferenceRiskColor);
+        var entryColor = Color.FromArgb(245, ReferenceEntryColor);
+        var topY = Math.Min(targetY, stopY);
 
-        var strongColor = Color.FromArgb(220, ReferenceColor);
-        var softColor = Color.FromArgb(150, ReferenceColor);
-        context.DrawRectangle(new RenderPen(strongColor, 3), outline);
-        context.DrawLine(new RenderPen(strongColor, 3), x1, entryY, x2, entryY);
-        context.DrawLine(new RenderPen(softColor, 2), x1, targetY, x2, targetY);
-        context.DrawLine(new RenderPen(softColor, 2), x1, stopY, x2, stopY);
+        context.FillRectangle(Color.FromArgb(24, ReferenceProfitColor), profitRect);
+        context.FillRectangle(Color.FromArgb(24, ReferenceRiskColor), riskRect);
+        context.DrawRectangle(new RenderPen(profitColor, 2), profitRect);
+        context.DrawRectangle(new RenderPen(riskColor, 2), riskRect);
+        context.DrawLine(new RenderPen(entryColor, 3), x1, entryY, x2, entryY);
 
         if (!ShowLabels)
             return;
 
         var font = new RenderFont(UiFontFamily, 10);
-        var label = $"REF {SideLabel(trade.Side)} {ResultLabel(trade.Result)} {trade.RMultiple:0.##}R";
-        var labelY = Math.Min(entryY, targetY) - 36;
-        context.DrawString(label, font, strongColor, x1 + 4, labelY);
+        var directionLabel = trade.Side == TradeSide.Long ? "REF L" : "REF S";
+        var directionY = Math.Max(area.Top, topY - 24);
+        DrawReferenceBadge(context, font, directionLabel, x1 + 2, directionY, 54, entryColor);
+        DrawReferenceLevelBadge(context, font, "TP", x2, targetY, area, profitColor, horizontalSlot: 0);
+        DrawReferenceLevelBadge(context, font, "E", x2, entryY, area, entryColor, horizontalSlot: 1);
+        DrawReferenceLevelBadge(context, font, "SL", x2, stopY, area, riskColor, horizontalSlot: 0);
+    }
+
+    private static void DrawReferenceLevelBadge(
+        RenderContext context,
+        RenderFont font,
+        string text,
+        int lineEndX,
+        int lineY,
+        Rectangle area,
+        Color borderColor,
+        int horizontalSlot)
+    {
+        const int width = 30;
+        const int height = 18;
+        var x = Math.Clamp(lineEndX - width - 2 - horizontalSlot * (width + 4), area.Left, Math.Max(area.Left, area.Right - width));
+        var y = Math.Clamp(lineY - height / 2, area.Top, Math.Max(area.Top, area.Bottom - height));
+        DrawReferenceBadge(context, font, text, x, y, width, borderColor);
+    }
+
+    private static void DrawReferenceBadge(
+        RenderContext context,
+        RenderFont font,
+        string text,
+        int x,
+        int y,
+        int width,
+        Color borderColor)
+    {
+        var rect = new Rectangle(x, y, width, 18);
+        context.FillRectangle(Color.FromArgb(190, 24, 28, 33), rect);
+        context.DrawRectangle(new RenderPen(borderColor, 1), rect);
+        context.DrawString(text, font, Color.WhiteSmoke, rect.Left + 4, rect.Top + 3);
     }
 
     private void DrawPendingLimit(RenderContext context, Rectangle area, decimal chartHigh, decimal chartLow)
@@ -1112,12 +1161,6 @@ public class ReplayTradeJournalIndicator : Indicator
         x += gap;
         x = DrawButton(context, font, "import", "Import", x, y, 76, height, false);
         x += gap;
-        x = DrawButton(context, font, "ref-import", "Ref", x, y, 54, height, false);
-        x += gap;
-        x = DrawButton(context, font, "ref-toggle", $"Ref {_referenceTrades.Count}", x, y, 76, height, _showReferenceTrades && _referenceTrades.Count > 0);
-        x += gap;
-        x = DrawButton(context, font, "ref-clear", "Ref X", x, y, 58, height, false);
-        x += gap;
         x = DrawButton(context, font, "note", "Note", x, y, 60, height, false);
         x += gap;
         x = DrawButton(context, font, "exit-bar", "Exit R", x, y, 72, height, _pendingExitBarTradeId is not null);
@@ -1151,6 +1194,26 @@ public class ReplayTradeJournalIndicator : Indicator
 
         statusWidth = Math.Max(120, area.Right - x - 8);
         DrawPanel(context, font, $"Draw only | {_lastMessage}", x, y, statusWidth, height);
+
+        x = rowStartX;
+        y += height + gap;
+        x = DrawPanel(context, font, "Layers", x, y, 82, height);
+        x += gap;
+        x = DrawButton(context, font, "ref-import", "Ref Load", x, y, 92, height, false);
+        x += gap;
+        var refToggleText = _showReferenceTrades
+            ? $"Ref Hide ({_referenceTrades.Count})"
+            : $"Ref Show ({_referenceTrades.Count})";
+        var refToggleWidth = Math.Max(132, EstimateToolbarTextWidth(refToggleText) + 12);
+        x = DrawButton(context, font, "ref-toggle", refToggleText, x, y, refToggleWidth, height, _showReferenceTrades && _referenceTrades.Count > 0);
+        x += gap;
+        var tradeToggleText = _showCurrentTrades
+            ? $"Trade Hide ({trades.Count})"
+            : $"Trade Show ({trades.Count})";
+        var tradeToggleWidth = Math.Max(148, EstimateToolbarTextWidth(tradeToggleText) + 12);
+        x = DrawButton(context, font, "trades-toggle", tradeToggleText, x, y, tradeToggleWidth, height, _showCurrentTrades && trades.Count > 0);
+        x += gap + 12;
+        DrawButton(context, font, "ref-clear", "Ref Clear", x, y, 94, height, false);
     }
 
     private int DrawButton(RenderContext context, RenderFont font, string key, string text, int x, int y, int width, int height, bool active, Color? fill = null)
@@ -2229,6 +2292,22 @@ public class ReplayTradeJournalIndicator : Indicator
         _lastMessage = _showReferenceTrades
             ? $"Ref shown: {_referenceTrades.Count} trades"
             : "Ref hidden";
+    }
+
+    private void ToggleCurrentTrades()
+    {
+        _showCurrentTrades = !_showCurrentTrades;
+        var tradeCount = LoadTradesForInstrument().Count;
+
+        if (!_showCurrentTrades)
+        {
+            _selectedTradeId = null;
+            _pendingExitBarTradeId = null;
+        }
+
+        _lastMessage = _showCurrentTrades
+            ? $"Current trades shown: {tradeCount}"
+            : $"Current trades hidden: {tradeCount}";
     }
 
     private void ClearReferenceTrades()
