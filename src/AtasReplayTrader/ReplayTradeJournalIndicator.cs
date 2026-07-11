@@ -50,6 +50,7 @@ public class ReplayTradeJournalIndicator : Indicator
 
     private readonly List<(string Id, Rectangle HitBox)> _tradeHitBoxes = new();
     private readonly List<(string Key, Rectangle HitBox)> _toolbarHitBoxes = new();
+    private readonly List<ReplayTrade> _referenceTrades = new();
     private readonly Dictionary<string, int> _barByTime = new(StringComparer.Ordinal);
     private readonly List<(DateTime Time, int Bar)> _barsByTime = new();
     private string? _selectedTradeId;
@@ -58,6 +59,8 @@ public class ReplayTradeJournalIndicator : Indicator
     private string? _pendingExitBarTradeId;
     private int _lastCalculatedBar = -1;
     private bool _showStatisticsPanel;
+    private bool _showReferenceTrades = true;
+    private string _referenceCsvPath = string.Empty;
     private DateTime? _lastSignalCsvWriteTimeUtc;
     private string _lastSignalCsvPathLoaded = string.Empty;
     private string _lastMessage = "XButton1 price, XButton2 side, Alt+Q/W/E/R";
@@ -136,6 +139,9 @@ public class ReplayTradeJournalIndicator : Indicator
 
     [DisplayName("Selected color")]
     public Color SelectedColor { get; set; } = Color.FromArgb(255, 255, 255, 255);
+
+    [DisplayName("Reference color")]
+    public Color ReferenceColor { get; set; } = Color.FromArgb(255, 65, 190, 225);
 
     public ReplayTradeJournalIndicator()
         : base(true)
@@ -290,16 +296,45 @@ public class ReplayTradeJournalIndicator : Indicator
             return true;
         }
 
-        var hit = _tradeHitBoxes.FirstOrDefault(x => x.HitBox.Contains(e.X, e.Y));
-        if (!string.IsNullOrEmpty(hit.Id))
+        var hitId = ResolveTradeHit(e.X, e.Y);
+        if (!string.IsNullOrEmpty(hitId))
         {
-            _selectedTradeId = _selectedTradeId == hit.Id ? null : hit.Id;
+            _selectedTradeId = _selectedTradeId == hitId ? null : hitId;
             e.Handled = true;
             return true;
         }
 
         _selectedTradeId = null;
         return base.ProcessMouseClick(e);
+    }
+
+    private string? ResolveTradeHit(int x, int y)
+    {
+        var hits = _tradeHitBoxes
+            .Where(candidate => candidate.HitBox.Contains(x, y))
+            .Select(candidate => (candidate.Id, candidate.HitBox, Area: HitBoxArea(candidate.HitBox)))
+            .OrderBy(candidate => candidate.Area)
+            .ToList();
+
+        if (hits.Count == 0)
+            return null;
+
+        if (hits.Count == 1)
+            return hits[0].Id;
+
+        var minArea = hits[0].Area;
+        var smallestHits = hits
+            .Where(candidate => candidate.Area == minArea)
+            .ToList();
+
+        if (smallestHits.Count == 1)
+            return smallestHits[0].Id;
+
+        var selectedIndex = smallestHits.FindIndex(candidate => candidate.Id == _selectedTradeId);
+        if (selectedIndex < 0)
+            return smallestHits[0].Id;
+
+        return smallestHits[(selectedIndex + 1) % smallestHits.Count].Id;
     }
 
     protected override void OnRender(RenderContext context, DrawingLayouts layout)
@@ -316,6 +351,12 @@ public class ReplayTradeJournalIndicator : Indicator
         var chartLow = Math.Min(container.High, container.Low);
         var trades = LoadTradesForInstrument();
         var signals = LoadSignalsForInstrument();
+
+        if (_showReferenceTrades)
+        {
+            foreach (var trade in _referenceTrades)
+                DrawReferenceTrade(context, area, chartHigh, chartLow, trade);
+        }
 
         foreach (var trade in trades)
             DrawTrade(context, area, chartHigh, chartLow, trade);
@@ -395,6 +436,15 @@ public class ReplayTradeJournalIndicator : Indicator
                 break;
             case "import":
                 ImportCsv();
+                break;
+            case "ref-import":
+                ImportReferenceCsv();
+                break;
+            case "ref-toggle":
+                ToggleReferenceTrades();
+                break;
+            case "ref-clear":
+                ClearReferenceTrades();
                 break;
             case "import-signal":
                 ImportSignalCsv();
@@ -913,6 +963,57 @@ public class ReplayTradeJournalIndicator : Indicator
         context.DrawString($"SL {FormatPrice(trade.StopPrice)}", font, Color.FromArgb(235, 220, 65, 75), x2 + 4, stopY - 8);
     }
 
+    private void DrawReferenceTrade(RenderContext context, Rectangle area, decimal chartHigh, decimal chartLow, ReplayTrade trade)
+    {
+        var visibleHigh = Math.Max(chartHigh, chartLow);
+        var visibleLow = Math.Min(chartHigh, chartLow);
+        var topPrice = Math.Max(trade.TargetPrice, Math.Max(trade.EntryPrice, trade.StopPrice));
+        var bottomPrice = Math.Min(trade.TargetPrice, Math.Min(trade.EntryPrice, trade.StopPrice));
+
+        if (topPrice < visibleLow || bottomPrice > visibleHigh)
+            return;
+
+        var startBar = ResolveBar(trade.SignalTime);
+        var endBar = trade.ExitTime.HasValue ? ResolveBar(trade.ExitTime.Value) : LastVisibleBarNumber;
+        var tradeEndBar = Math.Max(startBar, endBar);
+        var rawX1 = GetXByBarSafe(startBar);
+        var rawX2 = GetXByBarSafe(tradeEndBar);
+
+        if (rawX2 <= rawX1)
+            rawX2 = rawX1 + 28;
+
+        if (rawX2 < area.Left || rawX1 > area.Right)
+            return;
+
+        var x1 = Math.Max(area.Left, rawX1);
+        var x2 = Math.Min(area.Right, rawX2);
+        if (x2 <= x1)
+            return;
+
+        var entryY = PriceToY(trade.EntryPrice, visibleHigh, visibleLow, area);
+        var stopY = PriceToY(trade.StopPrice, visibleHigh, visibleLow, area);
+        var targetY = PriceToY(trade.TargetPrice, visibleHigh, visibleLow, area);
+        var profitRect = Rectangle.FromLTRB(x1, Math.Min(entryY, targetY), x2, Math.Max(entryY, targetY));
+        var lossRect = Rectangle.FromLTRB(x1, Math.Min(entryY, stopY), x2, Math.Max(entryY, stopY));
+        var outline = Union(profitRect, lossRect);
+        outline.Inflate(2, 2);
+
+        var strongColor = Color.FromArgb(220, ReferenceColor);
+        var softColor = Color.FromArgb(150, ReferenceColor);
+        context.DrawRectangle(new RenderPen(strongColor, 3), outline);
+        context.DrawLine(new RenderPen(strongColor, 3), x1, entryY, x2, entryY);
+        context.DrawLine(new RenderPen(softColor, 2), x1, targetY, x2, targetY);
+        context.DrawLine(new RenderPen(softColor, 2), x1, stopY, x2, stopY);
+
+        if (!ShowLabels)
+            return;
+
+        var font = new RenderFont(UiFontFamily, 10);
+        var label = $"REF {SideLabel(trade.Side)} {ResultLabel(trade.Result)} {trade.RMultiple:0.##}R";
+        var labelY = Math.Min(entryY, targetY) - 36;
+        context.DrawString(label, font, strongColor, x1 + 4, labelY);
+    }
+
     private void DrawPendingLimit(RenderContext context, Rectangle area, decimal chartHigh, decimal chartLow)
     {
         if (_pendingLimit is null)
@@ -1010,6 +1111,12 @@ public class ReplayTradeJournalIndicator : Indicator
         x = DrawButton(context, font, "export-atas", "ATAS", x, y, 62, height, false);
         x += gap;
         x = DrawButton(context, font, "import", "Import", x, y, 76, height, false);
+        x += gap;
+        x = DrawButton(context, font, "ref-import", "Ref", x, y, 54, height, false);
+        x += gap;
+        x = DrawButton(context, font, "ref-toggle", $"Ref {_referenceTrades.Count}", x, y, 76, height, _showReferenceTrades && _referenceTrades.Count > 0);
+        x += gap;
+        x = DrawButton(context, font, "ref-clear", "Ref X", x, y, 58, height, false);
         x += gap;
         x = DrawButton(context, font, "note", "Note", x, y, 60, height, false);
         x += gap;
@@ -2067,6 +2174,71 @@ public class ReplayTradeJournalIndicator : Indicator
         }
     }
 
+    private void ImportReferenceCsv()
+    {
+        try
+        {
+            var importPath = BrowseReferenceCsvPath();
+            if (string.IsNullOrWhiteSpace(importPath))
+                return;
+
+            var importedTrades = ReadReplayTradesFromCsv(importPath);
+            if (importedTrades.Count == 0)
+            {
+                _lastMessage = "Ref failed: no replay trades found";
+                return;
+            }
+
+            var instrument = InstrumentKey();
+            var timeFrame = CurrentTimeFrame();
+            var badInstrument = importedTrades.FirstOrDefault(x => !string.Equals(x.Instrument, instrument, StringComparison.Ordinal));
+            if (badInstrument is not null)
+            {
+                _lastMessage = $"Ref failed: instrument mismatch. File={badInstrument.Instrument}, Chart={instrument}";
+                return;
+            }
+
+            var badTimeFrame = importedTrades.FirstOrDefault(x => !string.Equals(x.TimeFrame, timeFrame, StringComparison.Ordinal));
+            if (badTimeFrame is not null)
+            {
+                _lastMessage = $"Ref failed: timeframe mismatch. File={badTimeFrame.TimeFrame}, Chart={timeFrame}";
+                return;
+            }
+
+            _referenceTrades.Clear();
+            _referenceTrades.AddRange(importedTrades.OrderBy(x => x.SignalTime));
+            _referenceCsvPath = importPath;
+            _showReferenceTrades = true;
+            _lastMessage = $"Loaded Ref {_referenceTrades.Count} trades: {Path.GetFileName(importPath)}";
+        }
+        catch (Exception ex)
+        {
+            _lastMessage = $"Ref failed: {ex.Message}";
+        }
+    }
+
+    private void ToggleReferenceTrades()
+    {
+        if (_referenceTrades.Count == 0)
+        {
+            ImportReferenceCsv();
+            return;
+        }
+
+        _showReferenceTrades = !_showReferenceTrades;
+        _lastMessage = _showReferenceTrades
+            ? $"Ref shown: {_referenceTrades.Count} trades"
+            : "Ref hidden";
+    }
+
+    private void ClearReferenceTrades()
+    {
+        _referenceTrades.Clear();
+        _referenceCsvPath = string.Empty;
+        _showReferenceTrades = true;
+        _lastMessage = "Ref cleared";
+    }
+
     private void ImportSignalCsv()
     {
         try
@@ -2216,6 +2388,35 @@ public class ReplayTradeJournalIndicator : Indicator
             CheckFileExists = true,
             Multiselect = false,
             InitialDirectory = ExistingDirectoryOrDesktop(ExportRoot())
+        };
+
+        owner.Show();
+        return dialog.ShowDialog(owner) == WinForms.DialogResult.OK
+            ? dialog.FileName
+            : null;
+    }
+
+    private string? BrowseReferenceCsvPath()
+    {
+        using var owner = new WinForms.Form
+        {
+            TopMost = true,
+            ShowInTaskbar = false,
+            StartPosition = WinForms.FormStartPosition.CenterScreen,
+            Width = 1,
+            Height = 1,
+            Opacity = 0
+        };
+
+        using var dialog = new WinForms.OpenFileDialog
+        {
+            Title = "Load reference replay trades CSV",
+            Filter = "CSV files (*.csv)|*.csv|All files (*.*)|*.*",
+            CheckFileExists = true,
+            Multiselect = false,
+            InitialDirectory = ExistingDirectoryOrDesktop(string.IsNullOrWhiteSpace(_referenceCsvPath)
+                ? ExportRoot()
+                : Path.GetDirectoryName(_referenceCsvPath) ?? ExportRoot())
         };
 
         owner.Show();
@@ -3088,6 +3289,11 @@ public class ReplayTradeJournalIndicator : Indicator
         var right = Math.Max(a.Right, b.Right);
         var bottom = Math.Max(a.Bottom, b.Bottom);
         return Rectangle.FromLTRB(left, top, right, bottom);
+    }
+
+    private static long HitBoxArea(Rectangle rect)
+    {
+        return (long)Math.Max(0, rect.Width) * Math.Max(0, rect.Height);
     }
 
     private static int Direction(TradeSide side) => side == TradeSide.Long ? 1 : -1;
