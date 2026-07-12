@@ -2,21 +2,23 @@
 
 本文档记录 Tag 与市场偏见功能的讨论结论，作为后续分阶段实现的项目记忆。
 
-当前状态：仅完成设计讨论，尚未开始实现。
+当前状态：Phase 1 已完成；Phase 2 Tag 管理 UI 尚未开始。
 
 ## 当前实现
 
-目前每笔 `ReplayTrade` 直接保存 `List<string> Tags`。
+目前每笔 `ReplayTrade` 已增加 `MarketBias Bias` 和稳定的 `List<string> TagIds`，同时暂时保留旧的 `List<string> Tags` 作为兼容字段。
 
 - `Note` 窗口通过普通文本框输入标签。
 - 支持中英文逗号、分号分隔。
 - 只做去空格和完全相同字符串的去重。
-- 没有统一 Tag 目录、稳定 ID、选择列表或管理 UI。
-- `trades.json` 和 CSV 保存的都是 Tag 名称。
+- 已增加独立的 `tag-catalog.json`、稳定 Tag ID 和 catalog store。
+- 指标首次加载旧交易时，会把字符串 Tag 自动迁移到 catalog，并为交易建立 `TagIds`；迁移可重复执行且不会重复创建。
+- 尚未提供 Tag 选择列表或管理 UI。
+- `trades.json` 已保存偏见和 Tag ID；CSV 仍只保存 Tag 名称，等待 Phase 4 扩展。
 - `Export tag filter` 仍然通过手动输入名称筛选，匹配任意标签。
-- 当前没有市场偏见字段，也没有按 Tag 或偏见统计。
+- 当前没有按 Tag 或偏见统计。
 
-因此，同一概念的不同写法会成为多个标签，重命名或删除也无法统一维护。
+当前数据基础已经建立，但用户输入仍然是自由文本，因此同一概念的不同写法仍可能生成多个 catalog 项；需要 Phase 2 和 Phase 3 的管理、多选 UI 才能解决。
 
 ## 已确认的概念
 
@@ -150,7 +152,7 @@ replayTagIds
 
 为了降低数据迁移和 UI 改动的风险，后续按以下顺序逐个完成。
 
-### Phase 1：领域模型与目录存储
+### Phase 1：领域模型与目录存储（已完成）
 
 - 增加 `MarketBias`。
 - 增加 Tag 定义和 Tag catalog store。

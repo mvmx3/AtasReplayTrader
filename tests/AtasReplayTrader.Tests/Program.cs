@@ -19,6 +19,8 @@ var tests = new (string Name, Action Run)[]
     ("same candle stop is conservative", SameCandleStopIsConservative),
     ("statistics count completed trades", StatisticsCountCompletedTrades),
     ("trade tags normalize and filter", TradeTagsNormalizeAndFilter),
+    ("tag catalog migrates legacy tags", TagCatalogMigratesLegacyTags),
+    ("tag catalog store saves and loads json", TagCatalogStoreSavesAndLoadsJson),
     ("signal csv parses order plan", SignalCsvParsesOrderPlan),
     ("signal csv parses atas signal v1", SignalCsvParsesAtasSignalV1),
     ("signal csv builds atas signal v1", SignalCsvBuildsAtasSignalV1),
@@ -363,6 +365,46 @@ static void TradeTagsNormalizeAndFilter()
     AssertTrue(TradeTags.MatchesAny(tags, Array.Empty<string>()), "empty filter should match all trades");
 }
 
+static void TagCatalogMigratesLegacyTags()
+{
+    var catalog = new TradeTagCatalog();
+    var first = NewTrade(EntryMode.Market, TradeSide.Long, new DateTime(2026, 1, 1, 9, 30, 0));
+    first.Tags = new List<string> { "Breakout", "Pullback" };
+    var second = NewTrade(EntryMode.Limit, TradeSide.Short, new DateTime(2026, 1, 1, 10, 0, 0));
+    second.Tags = new List<string> { "breakout" };
+
+    AssertTrue(TradeTagCatalogService.MigrateLegacyTags(catalog, new[] { first, second }), "expected migration to change data");
+    AssertEqual(MarketBias.NeutralBias, first.Bias);
+    AssertEqual(2, catalog.Tags.Count);
+    AssertEqual(2, first.TagIds.Count);
+    AssertEqual(1, second.TagIds.Count);
+    AssertEqual(first.TagIds[0], second.TagIds[0]);
+    AssertTrue(!TradeTagCatalogService.MigrateLegacyTags(catalog, new[] { first, second }), "migration should be idempotent");
+
+    AssertTrue(TradeTagCatalogService.TryRename(catalog, first.TagIds[0], "Structure Breakout", out var renameError), renameError);
+    AssertEqual("Structure Breakout", TradeTagCatalogService.FindById(catalog, first.TagIds[0])?.Name);
+    AssertTrue(!TradeTagCatalogService.TryAdd(catalog, " structure breakout ", out _, out _), "duplicate tag name should be rejected");
+}
+
+static void TagCatalogStoreSavesAndLoadsJson()
+{
+    var root = Path.Combine(Path.GetTempPath(), "AtasReplayTraderTests", Guid.NewGuid().ToString("N"));
+    var path = Path.Combine(root, "tag-catalog.json");
+    var store = new TradeTagCatalogStore(path);
+    var catalog = new TradeTagCatalog();
+    AssertTrue(TradeTagCatalogService.TryAdd(catalog, "下方大单", out var created, out var error), error);
+
+    store.Save(catalog);
+    var restored = store.Load();
+
+    AssertEqual(1, restored.Tags.Count);
+    AssertEqual(created!.Id, restored.Tags[0].Id);
+    AssertEqual("下方大单", restored.Tags[0].Name);
+    AssertTrue(restored.Tags[0].Active, "restored tag should be active");
+
+    Directory.Delete(root, recursive: true);
+}
+
 static void SignalCsvParsesOrderPlan()
 {
     var csv = string.Join(Environment.NewLine, new[]
@@ -532,6 +574,8 @@ static void StoreSavesAndLoadsJson()
     var store = new ReplayTradeStore(path);
     var trade = NewTrade(EntryMode.Limit, TradeSide.Short, new DateTime(2026, 1, 2, 10, 0, 0));
     trade.Id = "store-test";
+    trade.Bias = MarketBias.LongBias;
+    trade.TagIds = new List<string> { "tag-1", "tag-2" };
     trade.Tags = new List<string> { "突破", "回踩" };
     var signal = new SignalOrder
     {
@@ -552,6 +596,8 @@ static void StoreSavesAndLoadsJson()
     AssertEqual(1, restored.Trades.Count);
     AssertEqual("store-test", restored.Trades[0].Id);
     AssertEqual(TradeSide.Short, restored.Trades[0].Side);
+    AssertEqual(MarketBias.LongBias, restored.Trades[0].Bias);
+    AssertSequenceEqual(trade.TagIds, restored.Trades[0].TagIds);
     AssertSequenceEqual(trade.Tags, restored.Trades[0].Tags);
     AssertEqual(1, restored.Signals.Count);
     AssertEqual("signal-store", restored.Signals[0].SignalId);

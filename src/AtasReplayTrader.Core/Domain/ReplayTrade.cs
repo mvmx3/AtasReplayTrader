@@ -29,6 +29,8 @@ public sealed class ReplayTrade
     public TargetMode TargetMode { get; set; }
     public string TimeZone { get; set; } = "UTC+8";
     public DateTime CreatedAt { get; set; }
+    public MarketBias Bias { get; set; } = MarketBias.NeutralBias;
+    public List<string> TagIds { get; set; } = new();
     public List<string> Tags { get; set; } = new();
     public string Note1 { get; set; } = string.Empty;
     public string Note2 { get; set; } = string.Empty;

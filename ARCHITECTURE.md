@@ -18,6 +18,7 @@
 - 拆出 ATAS 统计格式 Excel 导出。
 - 删除截图导出和截图增强 Excel 相关职责。
 - 增加轻量测试项目，覆盖交易规则、CSV roundtrip、JSON store、ATAS xlsx 包结构。
+- 增加市场偏见、稳定 Tag ID、独立 Tag catalog 存储和旧字符串 Tag 自动迁移。
 
 仍保留在指标主类中的职责：
 
@@ -105,6 +106,9 @@ src/AtasReplayTrader.Core/Domain/
 当前包含：
 
 - `ReplayTrade`
+- `MarketBias`
+- `TradeTagDefinition`
+- `TradeTagCatalog`
 - `ReplayCandle`
 - `SignalOrder`
 - `StoreState`
@@ -119,7 +123,7 @@ src/AtasReplayTrader.Core/Domain/
 - 新增交易字段时，优先从 `ReplayTrade` 开始。
 - 如果字段需要持久化恢复，同步修改 `ReplayTradeCsv` 和相关测试。
 - 如果字段只影响图表显示，不一定要进入 Domain。
-- 交易标签属于 `ReplayTrade.Tags`，解析、去重和格式化统一通过 `TradeTags`。后续单标签和组合标签统计应复用这个字段，不要从备注文本中再解析。
+- 交易标签的稳定关联属于 `ReplayTrade.TagIds`，名称由 `TradeTagCatalog` 解析；`ReplayTrade.Tags` 和 `TradeTags` 暂时保留用于旧 JSON/CSV 兼容。后续统计不得从备注文本中解析标签。
 
 ### Journal
 
@@ -136,6 +140,7 @@ src/AtasReplayTrader.Core/Journal/
 - `TradePricing`
 - `TradePriceResult`
 - `TradeEvaluator`
+- `TradeTagCatalogService`
 
 修改建议：
 
@@ -156,11 +161,13 @@ src/AtasReplayTrader.Core/Storage/
 当前包含：
 
 - `ReplayTradeStore`
+- `TradeTagCatalogStore`
 
 职责：
 
 - 从 `trades.json` 读取 `StoreState`。
 - 将 `StoreState` 保存到 `trades.json`。
+- 从 `tag-catalog.json` 读取和保存全局 Tag 目录。
 - 处理文件不存在或 JSON 解析失败的回退。
 
 修改建议：

@@ -1508,6 +1508,8 @@ public class ReplayTradeJournalIndicator : Indicator
             TargetMode = trade.TargetMode,
             TimeZone = trade.TimeZone,
             CreatedAt = trade.CreatedAt,
+            Bias = trade.Bias,
+            TagIds = trade.TagIds?.ToList() ?? new List<string>(),
             Tags = TradeTags.Normalize(trade.Tags),
             Note1 = trade.Note1,
             Note2 = trade.Note2,
@@ -2079,7 +2081,18 @@ public class ReplayTradeJournalIndicator : Indicator
 
     private StoreState LoadStateNoLock()
     {
-        return new ReplayTradeStore(StorePath()).Load();
+        var tradeStore = new ReplayTradeStore(StorePath());
+        var state = tradeStore.Load();
+        var catalogStore = new TradeTagCatalogStore(TagCatalogPath());
+        var catalog = catalogStore.Load();
+
+        if (TradeTagCatalogService.MigrateLegacyTags(catalog, state.Trades))
+        {
+            tradeStore.Save(state);
+            catalogStore.Save(catalog);
+        }
+
+        return state;
     }
 
     private void SaveStateNoLock(StoreState state)
@@ -3217,6 +3230,11 @@ public class ReplayTradeJournalIndicator : Indicator
             : Path.Combine(dataPath, "ReplayTradeJournal");
 
         return Path.Combine(root, "trades.json");
+    }
+
+    private string TagCatalogPath()
+    {
+        return Path.Combine(Path.GetDirectoryName(StorePath())!, "tag-catalog.json");
     }
 
     private string ExportPath()
