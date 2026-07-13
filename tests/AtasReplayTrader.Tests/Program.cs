@@ -26,6 +26,7 @@ var tests = new (string Name, Action Run)[]
     ("signal csv builds atas signal v1", SignalCsvBuildsAtasSignalV1),
     ("signal csv rejects duplicate ids", SignalCsvRejectsDuplicateIds),
     ("csv roundtrip preserves restore fields", CsvRoundtripPreservesRestoreFields),
+    ("legacy csv defaults bias and tag ids", LegacyCsvDefaultsBiasAndTagIds),
     ("store saves and loads json", StoreSavesAndLoadsJson),
     ("atas workbook exports package", AtasWorkbookExportsPackage)
 };
@@ -339,6 +340,8 @@ static void CsvRoundtripPreservesRestoreFields()
     trade.Note1 = "setup, pullback";
     trade.Note2 = "quoted \"note\"";
     trade.Note3 = "line one\nline two";
+    trade.Bias = MarketBias.ShortBias;
+    trade.TagIds = new List<string> { "tag-breakout", "tag-pullback", "tag-session" };
     trade.Tags = new List<string> { "突破", "回踩", "非活跃盘面" };
 
     var csv = ReplayTradeCsv.Build(new[] { trade });
@@ -350,6 +353,8 @@ static void CsvRoundtripPreservesRestoreFields()
     AssertEqual(trade.Note1, restored[0].Note1);
     AssertEqual(trade.Note2, restored[0].Note2);
     AssertEqual(trade.Note3, restored[0].Note3);
+    AssertEqual(MarketBias.ShortBias, restored[0].Bias);
+    AssertSequenceEqual(trade.TagIds, restored[0].TagIds);
     AssertSequenceEqual(trade.Tags, restored[0].Tags);
     AssertEqual(200m, restored[0].PnlMoney);
 }
@@ -363,6 +368,22 @@ static void TradeTagsNormalizeAndFilter()
     AssertTrue(TradeTags.MatchesAny(tags, TradeTags.Parse("震荡,回踩")), "expected any-tag filter match");
     AssertTrue(!TradeTags.MatchesAny(tags, TradeTags.Parse("震荡")), "expected unmatched filter to fail");
     AssertTrue(TradeTags.MatchesAny(tags, Array.Empty<string>()), "empty filter should match all trades");
+}
+
+static void LegacyCsvDefaultsBiasAndTagIds()
+{
+    var csv = string.Join(Environment.NewLine, new[]
+    {
+        "replayTradeId,replayInstrument,replayTimeFrame,replaySide,replayMode,replayResult,replaySignalTime,replayEntryPrice,replayStopPrice,replayTargetPrice,replayRiskPoints,replayRewardRiskRatio,replayLots,replayPointValue,replayRMultiple,tags",
+        "legacy-1,TEST,M1,Long,Market,Win,2026-01-01T09:30:00,100,99,102,1,2,1,100,2,突破"
+    });
+
+    var restored = ReplayTradeCsv.Read(csv, _ => 4, () => "UTC+8");
+
+    AssertEqual(1, restored.Count);
+    AssertEqual(MarketBias.NeutralBias, restored[0].Bias);
+    AssertEqual(0, restored[0].TagIds.Count);
+    AssertSequenceEqual(new[] { "突破" }, restored[0].Tags);
 }
 
 static void TagCatalogMigratesLegacyTags()
@@ -395,6 +416,17 @@ static void TagCatalogMigratesLegacyTags()
     AssertTrue(!first.TagIds.Contains(removedId), "removed tag id should leave first trade");
     AssertTrue(!second.TagIds.Contains(removedId), "removed tag id should leave second trade");
     AssertTrue(!first.Tags.Contains("Structure Breakout"), "removed tag name should leave legacy fields");
+
+    var importCatalog = new TradeTagCatalog();
+    AssertTrue(TradeTagCatalogService.TryAdd(importCatalog, "Pullback", out var localPullback, out var addError), addError);
+    var imported = NewTrade(EntryMode.Market, TradeSide.Long, new DateTime(2026, 1, 1, 11, 0, 0));
+    imported.TagIds = new List<string> { "external-pullback", "external-volume" };
+    imported.Tags = new List<string> { "Pullback", "Volume Expansion" };
+
+    AssertTrue(TradeTagCatalogService.MapImportedTags(importCatalog, imported), "imported tags should map to catalog");
+    AssertEqual(localPullback!.Id, imported.TagIds[0]);
+    AssertEqual("external-volume", imported.TagIds[1]);
+    AssertEqual(2, importCatalog.Tags.Count);
 }
 
 static void TagCatalogStoreSavesAndLoadsJson()

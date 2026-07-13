@@ -163,10 +163,10 @@ backtest-trades-yyyyMMdd-HHmmss.csv
 CSV 会保留分析表结构直到 `remarks3`，然后追加恢复列：
 
 ```csv
-replayTradeId,replayInstrument,replayTimeFrame,replaySide,replayMode,replayResult,replaySignalTime,replayEntryTime,replayExitTime,replayEntryPrice,replayStopPrice,replayTargetPrice,replayExitPrice,replayRiskPoints,replayRewardRiskRatio,replayTargetMode,replayLots,replayPointValue,replayRMultiple,replayMaxFavorablePoints,replayMaxAdversePoints,replayMaxFavorableMoney,replayMaxAdverseMoney,replayTimeZone,replayCreatedAt,replayNote1,replayNote2,replayNote3
+replayTradeId,replayInstrument,replayTimeFrame,replaySide,replayMode,replayResult,replaySignalTime,replayEntryTime,replayExitTime,replayEntryPrice,replayStopPrice,replayTargetPrice,replayExitPrice,replayRiskPoints,replayRewardRiskRatio,replayTargetMode,replayLots,replayPointValue,replayRMultiple,replayMaxFavorablePoints,replayMaxAdversePoints,replayMaxFavorableMoney,replayMaxAdverseMoney,replayTimeZone,replayCreatedAt,replayBias,replayTagIds,replayTags,replayNote1,replayNote2,replayNote3
 ```
 
-备注会写入原始的备注列，也会写入追加的 `replayNote1/replayNote2/replayNote3` 列。这些恢复列用于之后重建本指标的复盘交易，不会尝试恢复 ATAS 原生画线或其他指标的线条。
+市场偏见写入 `replayBias`，稳定 Tag ID 写入 `replayTagIds`，可读名称继续写入 `tags` 和 `replayTags`。备注会写入原始的备注列，也会写入追加的 `replayNote1/replayNote2/replayNote3` 列。旧 CSV 没有偏见和 Tag ID 时，默认使用中性偏见并按名称映射到本地 Tag 目录。
 
 点击 `ATAS` 会写出接近 ATAS 统计格式的工作簿：
 

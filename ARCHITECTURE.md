@@ -203,7 +203,7 @@ src/AtasReplayTrader.Core/ImportExport/
 
 - CSV 是复盘数据和恢复导入的主格式。
 - 新增需要恢复的字段时，必须同步更新 CSV headers、fields、read 逻辑和 roundtrip 测试。
-- 标签使用 `replayTags` 作为恢复列，导出显示列为 `tags`，多个标签用英文分号连接，例如 `突破;回踩`。
+- 市场偏见使用 `replayBias`，稳定标签 ID 使用 `replayTagIds`，可读名称使用 `replayTags` 和显示列 `tags`；多个值用英文分号连接。旧 CSV 缺少新列时按中性偏见和标签名称兼容导入。
 
 #### SignalOrderCsv
 

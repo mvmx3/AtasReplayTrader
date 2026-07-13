@@ -183,14 +183,51 @@ public static class TradeTagCatalogService
         return changed;
     }
 
+    public static bool MapImportedTags(TradeTagCatalog catalog, ReplayTrade trade)
+    {
+        catalog.Tags ??= new List<TradeTagDefinition>();
+        var importedNames = TradeTags.Normalize(trade.Tags);
+        var importedIds = TradeTags.Normalize(trade.TagIds);
+        var mappedIds = new List<string>();
+        var catalogChanged = false;
+
+        for (var i = 0; i < importedNames.Count; i++)
+        {
+            var name = importedNames[i];
+            var importedId = i < importedIds.Count ? importedIds[i] : string.Empty;
+            var definition = FindById(catalog, importedId) ?? FindByName(catalog, name);
+            if (definition is null)
+            {
+                definition = CreateDefinition(name, importedId);
+                catalog.Tags.Add(definition);
+                catalogChanged = true;
+            }
+
+            if (!mappedIds.Contains(definition.Id, StringComparer.Ordinal))
+                mappedIds.Add(definition.Id);
+        }
+
+        for (var i = importedNames.Count; i < importedIds.Count; i++)
+        {
+            var definition = FindById(catalog, importedIds[i]);
+            if (definition is not null && !mappedIds.Contains(definition.Id, StringComparer.Ordinal))
+                mappedIds.Add(definition.Id);
+        }
+
+        var idsChanged = !(trade.TagIds ?? new List<string>()).SequenceEqual(mappedIds, StringComparer.Ordinal);
+        trade.TagIds = mappedIds;
+        var namesChanged = SynchronizeLegacyTags(catalog, new[] { trade });
+        return catalogChanged || idsChanged || namesChanged;
+    }
+
     public static string NormalizeName(string? name) => name?.Trim() ?? string.Empty;
 
-    private static TradeTagDefinition CreateDefinition(string name)
+    private static TradeTagDefinition CreateDefinition(string name, string? preferredId = null)
     {
         var now = DateTime.Now;
         return new TradeTagDefinition
         {
-            Id = Guid.NewGuid().ToString("N"),
+            Id = string.IsNullOrWhiteSpace(preferredId) ? Guid.NewGuid().ToString("N") : preferredId.Trim(),
             Name = NormalizeName(name),
             Active = true,
             CreatedAt = now,

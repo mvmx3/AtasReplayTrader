@@ -2513,6 +2513,15 @@ public class ReplayTradeJournalIndicator : Indicator
         new TradeTagCatalogStore(TagCatalogPath()).Save(catalog);
     }
 
+    private static HashSet<string> ResolveTagFilterIds(TradeTagCatalog catalog, IEnumerable<string> tagNames)
+    {
+        return tagNames
+            .Select(name => TradeTagCatalogService.FindByName(catalog, name)?.Id)
+            .Where(id => !string.IsNullOrWhiteSpace(id))
+            .Select(id => id!)
+            .ToHashSet(StringComparer.Ordinal);
+    }
+
     private void ExportCsv()
     {
         var filterTags = TradeTags.Parse(ExportTagFilter);
@@ -2521,9 +2530,12 @@ public class ReplayTradeJournalIndicator : Indicator
         {
             var instrument = InstrumentKey();
             var timeFrame = CurrentTimeFrame();
-            trades = LoadStateNoLock().Trades
+            var state = LoadStateNoLock();
+            var catalog = LoadTagCatalogNoLock();
+            var filterTagIds = ResolveTagFilterIds(catalog, filterTags);
+            trades = state.Trades
                 .Where(x => x.Instrument == instrument && x.TimeFrame == timeFrame)
-                .Where(x => TradeTags.MatchesAny(x.Tags, filterTags))
+                .Where(x => filterTags.Count == 0 || x.TagIds.Any(filterTagIds.Contains))
                 .OrderBy(x => x.SignalTime)
                 .ToList();
         }
@@ -2550,9 +2562,12 @@ public class ReplayTradeJournalIndicator : Indicator
         {
             var instrument = InstrumentKey();
             var timeFrame = CurrentTimeFrame();
-            trades = LoadStateNoLock().Trades
+            var state = LoadStateNoLock();
+            var catalog = LoadTagCatalogNoLock();
+            var filterTagIds = ResolveTagFilterIds(catalog, filterTags);
+            trades = state.Trades
                 .Where(x => x.Instrument == instrument && x.TimeFrame == timeFrame)
-                .Where(x => TradeTags.MatchesAny(x.Tags, filterTags))
+                .Where(x => filterTags.Count == 0 || x.TagIds.Any(filterTagIds.Contains))
                 .Where(IsCompletedAtasTrade)
                 .OrderBy(x => x.EntryTime ?? x.SignalTime)
                 .ToList();
@@ -2692,8 +2707,13 @@ public class ReplayTradeJournalIndicator : Indicator
             lock (StoreSync)
             {
                 var state = LoadStateNoLock();
+                var catalog = LoadTagCatalogNoLock();
+                foreach (var trade in importedTrades)
+                    TradeTagCatalogService.MapImportedTags(catalog, trade);
+
                 state.Trades.RemoveAll(x => x.Instrument == instrument && x.TimeFrame == timeFrame);
                 state.Trades.AddRange(importedTrades.OrderBy(x => x.SignalTime));
+                SaveTagCatalogNoLock(catalog);
                 SaveStateNoLock(state);
             }
 
