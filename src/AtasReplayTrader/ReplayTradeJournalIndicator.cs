@@ -43,6 +43,15 @@ public class ReplayTradeJournalIndicator : Indicator
         public decimal RiskPoints { get; init; }
     }
 
+    private sealed class TagSelectionItem
+    {
+        public string Id { get; init; } = string.Empty;
+        public string Name { get; init; } = string.Empty;
+        public bool Active { get; init; }
+
+        public override string ToString() => Active ? Name : $"{Name} (disabled)";
+    }
+
     private readonly record struct SignalResultComparison(string ResultMatch, string MismatchReason);
 
     private static readonly object StoreSync = new();
@@ -75,6 +84,9 @@ public class ReplayTradeJournalIndicator : Indicator
 
     [DisplayName("Target mode")]
     public TargetMode TargetPriceMode { get; set; } = TargetMode.FixedRewardRisk;
+
+    [DisplayName("Market bias")]
+    public MarketBias CurrentBias { get; set; } = MarketBias.NeutralBias;
 
     [DisplayName("Auto side from entry stop")]
     public bool AutoSideFromEntryStop { get; set; } = true;
@@ -409,6 +421,15 @@ public class ReplayTradeJournalIndicator : Indicator
             case "target-manual":
                 SetTargetMode(TargetMode.ManualTarget);
                 break;
+            case "bias-neutral":
+                SetMarketBias(MarketBias.NeutralBias);
+                break;
+            case "bias-long":
+                SetMarketBias(MarketBias.LongBias);
+                break;
+            case "bias-short":
+                SetMarketBias(MarketBias.ShortBias);
+                break;
             case "rr-down":
                 RewardRiskRatio = Math.Max(0.1m, RewardRiskRatio - 0.1m);
                 _lastMessage = $"RR: {RewardRiskRatio:0.##}";
@@ -527,6 +548,12 @@ public class ReplayTradeJournalIndicator : Indicator
         _pendingManualTarget = null;
         _pendingExitBarTradeId = null;
         _lastMessage = $"Target: {TargetModeLabel(TargetPriceMode)}";
+    }
+
+    private void SetMarketBias(MarketBias bias)
+    {
+        CurrentBias = bias;
+        _lastMessage = $"Bias: {MarketBiasLabel(CurrentBias)}";
     }
 
     private void HandleMouseShortcut(MouseShortcutAction action, int y)
@@ -708,7 +735,8 @@ public class ReplayTradeJournalIndicator : Indicator
             RewardRiskRatio = rewardRiskRatio,
             TargetMode = targetMode,
             TimeZone = string.IsNullOrWhiteSpace(TimeZoneLabel) ? "UTC+8" : TimeZoneLabel.Trim(),
-            CreatedAt = DateTime.Now
+            CreatedAt = DateTime.Now,
+            Bias = CurrentBias
         };
 
         EvaluateTrade(trade, scanStartBar);
@@ -1170,7 +1198,7 @@ public class ReplayTradeJournalIndicator : Indicator
         x += gap;
         x = DrawButton(context, font, "import", "Import", x, y, 76, height, false);
         x += gap;
-        x = DrawButton(context, font, "note", "Note", x, y, 60, height, false);
+        x = DrawButton(context, font, "note", "Tags/Note", x, y, 90, height, false);
         x += gap;
         x = DrawButton(context, font, "exit-bar", "Exit R", x, y, 72, height, _pendingExitBarTradeId is not null);
         x += gap;
@@ -1241,6 +1269,12 @@ public class ReplayTradeJournalIndicator : Indicator
         y += height + gap;
         x = DrawPanel(context, font, "Context", x, y, 82, height);
         x += gap;
+        x = DrawButton(context, font, "bias-neutral", "中性偏见", x, y, 96, height, CurrentBias == MarketBias.NeutralBias);
+        x += gap;
+        x = DrawButton(context, font, "bias-long", "多头偏见", x, y, 96, height, CurrentBias == MarketBias.LongBias);
+        x += gap;
+        x = DrawButton(context, font, "bias-short", "空头偏见", x, y, 96, height, CurrentBias == MarketBias.ShortBias);
+        x += gap + 12;
         DrawButton(context, font, "manage-tags", "Manage Tags", x, y, 116, height, false);
     }
 
@@ -1619,9 +1653,11 @@ public class ReplayTradeJournalIndicator : Indicator
         }
 
         ReplayTrade? selectedTrade;
+        TradeTagCatalog catalog;
         lock (StoreSync)
         {
             selectedTrade = LoadStateNoLock().Trades.FirstOrDefault(x => x.Id == _selectedTradeId);
+            catalog = LoadTagCatalogNoLock();
         }
 
         if (selectedTrade is null)
@@ -1631,7 +1667,7 @@ public class ReplayTradeJournalIndicator : Indicator
             return;
         }
 
-        if (!TryEditNotesDialog(selectedTrade, out var tags, out var note1, out var note2, out var note3))
+        if (!TryEditTradeContextDialog(selectedTrade, catalog, out var bias, out var tagIds, out var note1, out var note2, out var note3))
             return;
 
         lock (StoreSync)
@@ -1645,14 +1681,16 @@ public class ReplayTradeJournalIndicator : Indicator
                 return;
             }
 
-            trade.Tags = tags;
+            trade.Bias = bias;
+            trade.TagIds = tagIds;
+            trade.Tags = TradeTagCatalogService.ResolveNames(catalog, tagIds).ToList();
             trade.Note1 = note1;
             trade.Note2 = note2;
             trade.Note3 = note3;
             SaveStateNoLock(state);
         }
 
-        _lastMessage = "Trade tags and notes updated";
+        _lastMessage = $"Trade context updated: {MarketBiasLabel(bias)}, {tagIds.Count} tags";
     }
 
     private void ManageTradeTags()
@@ -1917,20 +1955,29 @@ public class ReplayTradeJournalIndicator : Indicator
         return true;
     }
 
-    private static bool TryEditNotesDialog(ReplayTrade trade, out List<string> tags, out string note1, out string note2, out string note3)
+    private static bool TryEditTradeContextDialog(
+        ReplayTrade trade,
+        TradeTagCatalog catalog,
+        out MarketBias bias,
+        out List<string> tagIds,
+        out string note1,
+        out string note2,
+        out string note3)
     {
-        tags = TradeTags.Normalize(trade.Tags);
+        bias = trade.Bias;
+        tagIds = trade.TagIds?.ToList() ?? new List<string>();
         note1 = trade.Note1 ?? string.Empty;
         note2 = trade.Note2 ?? string.Empty;
         note3 = trade.Note3 ?? string.Empty;
+        var selectedIds = tagIds.ToHashSet(StringComparer.Ordinal);
 
         using var form = new WinForms.Form
         {
-            Text = "Replay Trade Tags / Notes",
+            Text = "Replay Trade Context / Notes",
             TopMost = true,
             StartPosition = WinForms.FormStartPosition.CenterScreen,
-            Width = 520,
-            Height = 260,
+            Width = 620,
+            Height = 520,
             MinimizeBox = false,
             MaximizeBox = false,
             FormBorderStyle = WinForms.FormBorderStyle.FixedDialog
@@ -1940,16 +1987,18 @@ public class ReplayTradeJournalIndicator : Indicator
         {
             Dock = WinForms.DockStyle.Fill,
             ColumnCount = 2,
-            RowCount = 6,
+            RowCount = 8,
             Padding = new WinForms.Padding(12)
         };
-        layout.ColumnStyles.Add(new WinForms.ColumnStyle(WinForms.SizeType.Absolute, 84));
+        layout.ColumnStyles.Add(new WinForms.ColumnStyle(WinForms.SizeType.Absolute, 92));
         layout.ColumnStyles.Add(new WinForms.ColumnStyle(WinForms.SizeType.Percent, 100));
         layout.RowStyles.Add(new WinForms.RowStyle(WinForms.SizeType.AutoSize));
+        layout.RowStyles.Add(new WinForms.RowStyle(WinForms.SizeType.Absolute, 38));
         layout.RowStyles.Add(new WinForms.RowStyle(WinForms.SizeType.Absolute, 32));
-        layout.RowStyles.Add(new WinForms.RowStyle(WinForms.SizeType.Absolute, 32));
-        layout.RowStyles.Add(new WinForms.RowStyle(WinForms.SizeType.Absolute, 32));
-        layout.RowStyles.Add(new WinForms.RowStyle(WinForms.SizeType.Absolute, 32));
+        layout.RowStyles.Add(new WinForms.RowStyle(WinForms.SizeType.Percent, 100));
+        layout.RowStyles.Add(new WinForms.RowStyle(WinForms.SizeType.Absolute, 34));
+        layout.RowStyles.Add(new WinForms.RowStyle(WinForms.SizeType.Absolute, 34));
+        layout.RowStyles.Add(new WinForms.RowStyle(WinForms.SizeType.Absolute, 34));
         layout.RowStyles.Add(new WinForms.RowStyle(WinForms.SizeType.AutoSize));
 
         using var summary = new WinForms.Label
@@ -1961,10 +2010,58 @@ public class ReplayTradeJournalIndicator : Indicator
         layout.Controls.Add(summary, 0, 0);
         layout.SetColumnSpan(summary, 2);
 
-        var tagsBox = AddNoteRow(layout, 1, "Tags", TradeTags.Format(tags));
-        var note1Box = AddNoteRow(layout, 2, "Note 1", note1);
-        var note2Box = AddNoteRow(layout, 3, "Note 2", note2);
-        var note3Box = AddNoteRow(layout, 4, "Note 3", note3);
+        using var biasLabel = new WinForms.Label
+        {
+            Text = "市场偏见",
+            AutoSize = true,
+            Dock = WinForms.DockStyle.Fill,
+            TextAlign = ContentAlignment.MiddleLeft
+        };
+        using var biasPanel = new WinForms.FlowLayoutPanel
+        {
+            Dock = WinForms.DockStyle.Fill,
+            FlowDirection = WinForms.FlowDirection.LeftToRight,
+            WrapContents = false
+        };
+        using var neutralBias = new WinForms.RadioButton { Text = "中性偏见", AutoSize = true, Checked = bias == MarketBias.NeutralBias };
+        using var longBias = new WinForms.RadioButton { Text = "多头偏见", AutoSize = true, Checked = bias == MarketBias.LongBias };
+        using var shortBias = new WinForms.RadioButton { Text = "空头偏见", AutoSize = true, Checked = bias == MarketBias.ShortBias };
+        biasPanel.Controls.Add(neutralBias);
+        biasPanel.Controls.Add(longBias);
+        biasPanel.Controls.Add(shortBias);
+        layout.Controls.Add(biasLabel, 0, 1);
+        layout.Controls.Add(biasPanel, 1, 1);
+
+        using var searchLabel = new WinForms.Label
+        {
+            Text = "搜索 Tag",
+            AutoSize = true,
+            Dock = WinForms.DockStyle.Fill,
+            TextAlign = ContentAlignment.MiddleLeft
+        };
+        using var searchBox = new WinForms.TextBox { Dock = WinForms.DockStyle.Fill };
+        layout.Controls.Add(searchLabel, 0, 2);
+        layout.Controls.Add(searchBox, 1, 2);
+
+        using var tagsLabel = new WinForms.Label
+        {
+            Text = "Tags",
+            AutoSize = true,
+            Dock = WinForms.DockStyle.Fill,
+            TextAlign = ContentAlignment.MiddleLeft
+        };
+        using var tagsList = new WinForms.CheckedListBox
+        {
+            Dock = WinForms.DockStyle.Fill,
+            CheckOnClick = true,
+            IntegralHeight = false
+        };
+        layout.Controls.Add(tagsLabel, 0, 3);
+        layout.Controls.Add(tagsList, 1, 3);
+
+        var note1Box = AddNoteRow(layout, 4, "Note 1", note1);
+        var note2Box = AddNoteRow(layout, 5, "Note 2", note2);
+        var note3Box = AddNoteRow(layout, 6, "Note 3", note3);
 
         using var buttons = new WinForms.FlowLayoutPanel
         {
@@ -1972,31 +2069,66 @@ public class ReplayTradeJournalIndicator : Indicator
             Dock = WinForms.DockStyle.Fill,
             AutoSize = true
         };
-        using var ok = new WinForms.Button
-        {
-            Text = "OK",
-            DialogResult = WinForms.DialogResult.OK,
-            Width = 80
-        };
-        using var cancel = new WinForms.Button
-        {
-            Text = "Cancel",
-            DialogResult = WinForms.DialogResult.Cancel,
-            Width = 80
-        };
+        using var ok = new WinForms.Button { Text = "OK", DialogResult = WinForms.DialogResult.OK, Width = 80 };
+        using var cancel = new WinForms.Button { Text = "Cancel", DialogResult = WinForms.DialogResult.Cancel, Width = 80 };
         buttons.Controls.Add(ok);
         buttons.Controls.Add(cancel);
-        layout.Controls.Add(buttons, 0, 5);
+        layout.Controls.Add(buttons, 0, 7);
         layout.SetColumnSpan(buttons, 2);
+
+        var suppressTagEvents = false;
+        void RefreshTagList()
+        {
+            suppressTagEvents = true;
+            tagsList.Items.Clear();
+            var query = searchBox.Text.Trim();
+            foreach (var definition in catalog.Tags
+                         .Where(x => x.Active || selectedIds.Contains(x.Id))
+                         .Where(x => query.Length == 0 || x.Name.Contains(query, StringComparison.OrdinalIgnoreCase))
+                         .OrderBy(x => x.Name, StringComparer.OrdinalIgnoreCase))
+            {
+                var item = new TagSelectionItem
+                {
+                    Id = definition.Id,
+                    Name = definition.Name,
+                    Active = definition.Active
+                };
+                var index = tagsList.Items.Add(item);
+                tagsList.SetItemChecked(index, selectedIds.Contains(item.Id));
+            }
+            suppressTagEvents = false;
+        }
+
+        tagsList.ItemCheck += (_, e) =>
+        {
+            if (suppressTagEvents || tagsList.Items[e.Index] is not TagSelectionItem item)
+                return;
+
+            if (e.NewValue == WinForms.CheckState.Checked)
+                selectedIds.Add(item.Id);
+            else
+                selectedIds.Remove(item.Id);
+        };
+        searchBox.TextChanged += (_, _) => RefreshTagList();
 
         form.Controls.Add(layout);
         form.AcceptButton = ok;
         form.CancelButton = cancel;
+        RefreshTagList();
 
         if (form.ShowDialog() != WinForms.DialogResult.OK)
             return false;
 
-        tags = TradeTags.Parse(tagsBox.Text);
+        bias = longBias.Checked
+            ? MarketBias.LongBias
+            : shortBias.Checked
+                ? MarketBias.ShortBias
+                : MarketBias.NeutralBias;
+        tagIds = catalog.Tags
+            .Where(x => selectedIds.Contains(x.Id))
+            .OrderBy(x => x.Name, StringComparer.OrdinalIgnoreCase)
+            .Select(x => x.Id)
+            .ToList();
         note1 = note1Box.Text.Trim();
         note2 = note2Box.Text.Trim();
         note3 = note3Box.Text.Trim();
@@ -3741,6 +3873,13 @@ public class ReplayTradeJournalIndicator : Indicator
         _ => "RR"
     };
 
+    private static string MarketBiasLabel(MarketBias bias) => bias switch
+    {
+        MarketBias.LongBias => "多头偏见",
+        MarketBias.ShortBias => "空头偏见",
+        _ => "中性偏见"
+    };
+
     private static string MouseActionLabel(MouseShortcutAction action) => action switch
     {
         MouseShortcutAction.PriceAction => "price",
@@ -3765,8 +3904,9 @@ public class ReplayTradeJournalIndicator : Indicator
     {
         var lines = new List<string>();
         var tags = TradeTags.Normalize(trade.Tags);
-        if (tags.Count > 0)
-            lines.Add(TruncateDisplayLine($"[{string.Join(", ", tags)}]"));
+        var context = new List<string> { MarketBiasLabel(trade.Bias) };
+        context.AddRange(tags);
+        lines.Add(TruncateDisplayLine($"[{string.Join(", ", context)}]"));
 
         foreach (var note in new[] { trade.Note1, trade.Note2, trade.Note3 })
         {
