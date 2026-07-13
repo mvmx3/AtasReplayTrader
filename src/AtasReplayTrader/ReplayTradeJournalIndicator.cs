@@ -2985,7 +2985,7 @@ public class ReplayTradeJournalIndicator : Indicator
             var importedTrades = ReadReplayTradesFromCsv(importPath);
             if (!ReplayTradeSmartImportPlan.TryCreate(
                     importedTrades,
-                    daysBefore: 5,
+                    daysBefore: 7,
                     daysAfter: 2,
                     out var plan,
                     out var planError) ||

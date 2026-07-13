@@ -626,7 +626,7 @@ static void SmartImportPlanUsesBufferedTradeDates()
 
     var success = ReplayTradeSmartImportPlan.TryCreate(
         new[] { first, second },
-        daysBefore: 5,
+        daysBefore: 7,
         daysAfter: 2,
         out var plan,
         out var error);
@@ -637,7 +637,7 @@ static void SmartImportPlanUsesBufferedTradeDates()
     AssertEqual("M1", plan.TimeFrame);
     AssertEqual(new DateTime(2026, 7, 10, 9, 30, 0), plan.RequiredStartTime);
     AssertEqual(new DateTime(2026, 7, 12, 14, 45, 0), plan.RequiredEndTime);
-    AssertEqual(new DateTime(2026, 7, 5), plan.LoadStartDate);
+    AssertEqual(new DateTime(2026, 7, 3), plan.LoadStartDate);
     AssertEqual(new DateTime(2026, 7, 14), plan.LoadEndDate);
 }
 
@@ -649,7 +649,7 @@ static void SmartImportPlanRejectsMixedTimeframes()
 
     var success = ReplayTradeSmartImportPlan.TryCreate(
         new[] { first, second },
-        daysBefore: 5,
+        daysBefore: 7,
         daysAfter: 2,
         out var plan,
         out var error);

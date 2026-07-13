@@ -212,7 +212,7 @@ src/AtasReplayTrader.Core/ImportExport/
 
 - 校验 Smart Import CSV 只包含一个品种和一个周期。
 - 汇总信号、入场和出场时间，计算实际需要覆盖的交易日期。
-- 以最早日期前 5 个自然日、最晚日期后 2 个自然日生成 ATAS 历史数据加载范围。
+- 以最早日期前 7 个自然日、最晚日期后 2 个自然日生成 ATAS 历史数据加载范围。
 
 ATAS 图表切换不进入 Core。`AtasChartAutomation` 位于指标项目中，只通过反射访问当前 ATAS 运行时；任何反射失败都必须回退到待导入状态，不能影响普通 `Import`。
 

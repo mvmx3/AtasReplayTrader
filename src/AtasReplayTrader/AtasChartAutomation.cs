@@ -53,9 +53,9 @@ internal static class AtasChartAutomation
             SetPropertyValue(requested, "CustomStartDate", startDate.Date);
             SetPropertyValue(requested, "CustomEndDate", endDate.Date);
             SetPropertyValue(requested, "EndDateFromMenu", endDate.Date);
-            SetNullablePropertyValue(requested, "LoadCustomDaysCount", false);
-            SetNullablePropertyValue(requested, "LoadCustomEndDate", true);
-            SetPropertyValue(requested, "IgnoreAutoSetDate", false);
+            SetPropertyValue(requested, "LoadCustomDaysCount", null);
+            SetPropertyValue(requested, "LoadCustomEndDate", null);
+            SetPropertyValue(requested, "IgnoreAutoSetDate", true);
 
             var applyMethod = chartCore.GetType().GetMethod(
                 "TimeFrameApplyParameters",
@@ -239,18 +239,6 @@ internal static class AtasChartAutomation
         var property = source.GetType().GetProperty(name, InstanceFlags)
             ?? throw new MissingMemberException(source.GetType().FullName, name);
         property.SetValue(source, value);
-    }
-
-    private static void SetNullablePropertyValue(object source, string name, object value)
-    {
-        var property = source.GetType().GetProperty(name, InstanceFlags);
-        if (property?.CanWrite == true)
-        {
-            var nullableValue = Nullable.GetUnderlyingType(property.PropertyType) is null
-                ? value
-                : Activator.CreateInstance(property.PropertyType, value);
-            property.SetValue(source, nullableValue);
-        }
     }
 
     private static void SetEnumPropertyValue(object source, string name, string enumName)
