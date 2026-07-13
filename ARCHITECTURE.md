@@ -29,6 +29,7 @@
 - WinForms 弹窗。
 - ATAS 图表上下文读取，例如当前品种、周期、tick size、K 线定位。
 - API probe 相关运行时探测。
+- `Smart Import` 的 ATAS 图表运行时适配：通过反射尝试设置周期和自定义日期范围，并在不可用时保留待导入任务供手动切换后自动完成。
 
 ## 项目结构
 
@@ -204,6 +205,16 @@ src/AtasReplayTrader.Core/ImportExport/
 - CSV 是复盘数据和恢复导入的主格式。
 - 新增需要恢复的字段时，必须同步更新 CSV headers、fields、read 逻辑和 roundtrip 测试。
 - 市场偏见使用 `replayBias`，稳定标签 ID 使用 `replayTagIds`，可读名称使用 `replayTags` 和显示列 `tags`；多个值用英文分号连接。旧 CSV 缺少新列时按中性偏见和标签名称兼容导入。
+
+#### ReplayTradeSmartImportPlan
+
+用途：
+
+- 校验 Smart Import CSV 只包含一个品种和一个周期。
+- 汇总信号、入场和出场时间，计算实际需要覆盖的交易日期。
+- 以最早日期前 5 个自然日、最晚日期后 2 个自然日生成 ATAS 历史数据加载范围。
+
+ATAS 图表切换不进入 Core。`AtasChartAutomation` 位于指标项目中，只通过反射访问当前 ATAS 运行时；任何反射失败都必须回退到待导入状态，不能影响普通 `Import`。
 
 #### SignalOrderCsv
 

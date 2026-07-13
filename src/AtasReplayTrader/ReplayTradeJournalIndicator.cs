@@ -43,6 +43,15 @@ public class ReplayTradeJournalIndicator : Indicator
         public decimal RiskPoints { get; init; }
     }
 
+    private sealed class PendingSmartImport
+    {
+        public string Path { get; init; } = string.Empty;
+        public List<ReplayTrade> Trades { get; init; } = new();
+        public ReplayTradeSmartImportPlan Plan { get; init; } = new();
+        public int MinimumCalculationGeneration { get; set; }
+        public DateTime AllowCurrentContextAfterUtc { get; set; }
+    }
+
     private sealed class TagSelectionItem
     {
         public string Id { get; init; } = string.Empty;
@@ -65,8 +74,10 @@ public class ReplayTradeJournalIndicator : Indicator
     private string? _selectedTradeId;
     private PendingLimit? _pendingLimit;
     private PendingManualTarget? _pendingManualTarget;
+    private PendingSmartImport? _pendingSmartImport;
     private string? _pendingExitBarTradeId;
     private int _lastCalculatedBar = -1;
+    private int _calculationGeneration;
     private bool _showStatisticsPanel;
     private bool _showReferenceStatisticsPanel;
     private bool _showCurrentTrades = true;
@@ -189,12 +200,14 @@ public class ReplayTradeJournalIndicator : Indicator
         if (bar == CurrentBar - 1)
         {
             UpdateUnfinishedTrades();
+            TryCompletePendingSmartImport();
             TryAutoLoadSignalCsv();
         }
     }
 
     protected override void OnRecalculate()
     {
+        _calculationGeneration++;
         _lastCalculatedBar = -1;
         _barByTime.Clear();
         _barsByTime.Clear();
@@ -279,6 +292,7 @@ public class ReplayTradeJournalIndicator : Indicator
             _pendingLimit = null;
             _pendingManualTarget = null;
             _pendingExitBarTradeId = null;
+            _pendingSmartImport = null;
             _selectedTradeId = null;
             _lastMessage = "Cancelled";
             e.Handled = true;
@@ -366,6 +380,7 @@ public class ReplayTradeJournalIndicator : Indicator
         var area = container.Region;
         _tradeHitBoxes.Clear();
         _toolbarHitBoxes.Clear();
+        TryCompletePendingSmartImport();
 
         var chartHigh = Math.Max(container.High, container.Low);
         var chartLow = Math.Min(container.High, container.Low);
@@ -473,6 +488,9 @@ public class ReplayTradeJournalIndicator : Indicator
                 break;
             case "import":
                 ImportCsv();
+                break;
+            case "smart-import":
+                SmartImportCsv();
                 break;
             case "ref-import":
                 ImportReferenceCsv();
@@ -1200,6 +1218,9 @@ public class ReplayTradeJournalIndicator : Indicator
         x = DrawButton(context, font, "export-atas", "ATAS", x, y, 62, height, false);
         x += gap;
         x = DrawButton(context, font, "import", "Import", x, y, 76, height, false);
+        x += gap;
+        var smartImportText = _pendingSmartImport is null ? "Smart Import" : "Smart Pending";
+        x = DrawButton(context, font, "smart-import", smartImportText, x, y, 108, height, _pendingSmartImport is not null);
         x += gap;
         x = DrawButton(context, font, "note", "Tags/Note", x, y, 90, height, false);
         x += gap;
@@ -2438,6 +2459,7 @@ public class ReplayTradeJournalIndicator : Indicator
         _pendingLimit = null;
         _pendingManualTarget = null;
         _pendingExitBarTradeId = null;
+        _pendingSmartImport = null;
         _selectedTradeId = null;
         _lastMessage = "Cleared instrument trades and signals";
     }
@@ -2927,46 +2949,155 @@ public class ReplayTradeJournalIndicator : Indicator
                 return;
             }
 
-            List<ReplayTrade> existingTrades;
-            lock (StoreSync)
-            {
-                existingTrades = LoadStateNoLock().Trades
-                    .Where(x => x.Instrument == instrument && x.TimeFrame == timeFrame)
-                    .OrderBy(x => x.SignalTime)
-                    .ToList();
-            }
-
-            string? backupPath = null;
-            if (existingTrades.Count > 0 && !TryBackupBeforeImport(existingTrades, out backupPath, out var backupError))
-            {
-                _lastMessage = $"Import failed: set export directory. {backupError}";
-                return;
-            }
-
-            lock (StoreSync)
-            {
-                var state = LoadStateNoLock();
-                var catalog = LoadTagCatalogNoLock();
-                foreach (var trade in importedTrades)
-                    TradeTagCatalogService.MapImportedTags(catalog, trade);
-
-                state.Trades.RemoveAll(x => x.Instrument == instrument && x.TimeFrame == timeFrame);
-                state.Trades.AddRange(importedTrades.OrderBy(x => x.SignalTime));
-                SaveTagCatalogNoLock(catalog);
-                SaveStateNoLock(state);
-            }
-
-            _pendingLimit = null;
-            _pendingManualTarget = null;
-            _selectedTradeId = null;
-            _lastMessage = backupPath is null
-                ? $"Imported {importedTrades.Count} trades"
-                : $"Imported {importedTrades.Count} trades. Backup: {backupPath}";
+            ReplaceTradesFromImport(importedTrades, instrument, timeFrame, "Imported");
         }
         catch (Exception ex)
         {
             _lastMessage = $"Import failed: {ex.Message}";
         }
+    }
+
+    private void SmartImportCsv()
+    {
+        try
+        {
+            var importPath = BrowseImportCsvPath();
+            if (string.IsNullOrWhiteSpace(importPath))
+                return;
+
+            _pendingSmartImport = null;
+
+            var importedTrades = ReadReplayTradesFromCsv(importPath);
+            if (!ReplayTradeSmartImportPlan.TryCreate(
+                    importedTrades,
+                    daysBefore: 5,
+                    daysAfter: 2,
+                    out var plan,
+                    out var planError) ||
+                plan is null)
+            {
+                _lastMessage = $"Smart Import failed: {planError}";
+                return;
+            }
+
+            var chartInstrument = InstrumentKey();
+            if (!string.Equals(plan.Instrument, chartInstrument, StringComparison.Ordinal))
+            {
+                _lastMessage = $"Smart Import failed: instrument mismatch. File={plan.Instrument}, Chart={chartInstrument}";
+                return;
+            }
+
+            _pendingSmartImport = new PendingSmartImport
+            {
+                Path = importPath,
+                Trades = importedTrades,
+                Plan = plan,
+                MinimumCalculationGeneration = _calculationGeneration + 1,
+                AllowCurrentContextAfterUtc = DateTime.UtcNow.AddSeconds(15)
+            };
+
+            var automated = AtasChartAutomation.TryApplyTimeFrameAndDateRange(
+                ChartInfo,
+                plan.TimeFrame,
+                plan.LoadStartDate,
+                plan.LoadEndDate,
+                out var automationMessage);
+            if (!automated && _pendingSmartImport is not null)
+            {
+                _pendingSmartImport.MinimumCalculationGeneration = _calculationGeneration;
+                _pendingSmartImport.AllowCurrentContextAfterUtc = DateTime.MinValue;
+                TryCompletePendingSmartImport();
+                if (_pendingSmartImport is null)
+                    return;
+            }
+
+            _lastMessage = automated
+                ? $"Smart Import pending | {automationMessage}"
+                : $"Smart pending: switch {plan.TimeFrame}, load {plan.LoadStartDate:yyyy-MM-dd}..{plan.LoadEndDate:yyyy-MM-dd}. {automationMessage}";
+        }
+        catch (Exception ex)
+        {
+            _pendingSmartImport = null;
+            _lastMessage = $"Smart Import failed: {ex.Message}";
+        }
+    }
+
+    private void TryCompletePendingSmartImport()
+    {
+        var pending = _pendingSmartImport;
+        if (pending is null ||
+            (_calculationGeneration < pending.MinimumCalculationGeneration &&
+             DateTime.UtcNow < pending.AllowCurrentContextAfterUtc) ||
+            !SmartImportChartIsReady(pending.Plan))
+        {
+            return;
+        }
+
+        _pendingSmartImport = null;
+        ReplaceTradesFromImport(
+            pending.Trades,
+            pending.Plan.Instrument,
+            pending.Plan.TimeFrame,
+            $"Smart imported {Path.GetFileName(pending.Path)}");
+    }
+
+    private bool SmartImportChartIsReady(ReplayTradeSmartImportPlan plan)
+    {
+        if (!string.Equals(InstrumentKey(), plan.Instrument, StringComparison.Ordinal) ||
+            !string.Equals(CurrentTimeFrame(), plan.TimeFrame, StringComparison.Ordinal) ||
+            _barsByTime.Count == 0)
+        {
+            return false;
+        }
+
+        var firstDate = _barsByTime.Min(x => x.Time).Date;
+        var lastDate = _barsByTime.Max(x => x.Time).Date;
+        return firstDate <= plan.RequiredStartTime.Date && lastDate >= plan.RequiredEndTime.Date;
+    }
+
+    private bool ReplaceTradesFromImport(
+        IReadOnlyList<ReplayTrade> importedTrades,
+        string instrument,
+        string timeFrame,
+        string successPrefix)
+    {
+        List<ReplayTrade> existingTrades;
+        lock (StoreSync)
+        {
+            existingTrades = LoadStateNoLock().Trades
+                .Where(x => x.Instrument == instrument && x.TimeFrame == timeFrame)
+                .OrderBy(x => x.SignalTime)
+                .ToList();
+        }
+
+        string? backupPath = null;
+        if (existingTrades.Count > 0 && !TryBackupBeforeImport(existingTrades, out backupPath, out var backupError))
+        {
+            _lastMessage = $"Import failed: set export directory. {backupError}";
+            return false;
+        }
+
+        lock (StoreSync)
+        {
+            var state = LoadStateNoLock();
+            var catalog = LoadTagCatalogNoLock();
+            foreach (var trade in importedTrades)
+                TradeTagCatalogService.MapImportedTags(catalog, trade);
+
+            state.Trades.RemoveAll(x => x.Instrument == instrument && x.TimeFrame == timeFrame);
+            state.Trades.AddRange(importedTrades.OrderBy(x => x.SignalTime));
+            SaveTagCatalogNoLock(catalog);
+            SaveStateNoLock(state);
+        }
+
+        _pendingLimit = null;
+        _pendingManualTarget = null;
+        _pendingSmartImport = null;
+        _selectedTradeId = null;
+        _lastMessage = backupPath is null
+            ? $"{successPrefix}: {importedTrades.Count} trades"
+            : $"{successPrefix}: {importedTrades.Count} trades. Backup: {backupPath}";
+        return true;
     }
 
     private void ImportReferenceCsv()

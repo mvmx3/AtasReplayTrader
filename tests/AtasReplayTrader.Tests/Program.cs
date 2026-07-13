@@ -27,6 +27,8 @@ var tests = new (string Name, Action Run)[]
     ("signal csv rejects duplicate ids", SignalCsvRejectsDuplicateIds),
     ("csv roundtrip preserves restore fields", CsvRoundtripPreservesRestoreFields),
     ("legacy csv defaults bias and tag ids", LegacyCsvDefaultsBiasAndTagIds),
+    ("smart import plan uses buffered trade dates", SmartImportPlanUsesBufferedTradeDates),
+    ("smart import plan rejects mixed timeframes", SmartImportPlanRejectsMixedTimeframes),
     ("store saves and loads json", StoreSavesAndLoadsJson),
     ("atas workbook exports package", AtasWorkbookExportsPackage)
 };
@@ -610,6 +612,51 @@ static void SignalCsvRejectsDuplicateIds()
     });
 
     AssertThrows(() => SignalOrderCsv.Read(csv), "duplicate signal_id");
+}
+
+static void SmartImportPlanUsesBufferedTradeDates()
+{
+    var first = NewTrade(EntryMode.Market, TradeSide.Long, new DateTime(2026, 7, 10, 9, 30, 0));
+    first.EntryTime = new DateTime(2026, 7, 10, 9, 31, 0);
+    first.ExitTime = new DateTime(2026, 7, 10, 10, 15, 0);
+
+    var second = NewTrade(EntryMode.Market, TradeSide.Short, new DateTime(2026, 7, 12, 13, 0, 0));
+    second.EntryTime = new DateTime(2026, 7, 12, 13, 1, 0);
+    second.ExitTime = new DateTime(2026, 7, 12, 14, 45, 0);
+
+    var success = ReplayTradeSmartImportPlan.TryCreate(
+        new[] { first, second },
+        daysBefore: 5,
+        daysAfter: 2,
+        out var plan,
+        out var error);
+
+    AssertTrue(success, error);
+    AssertTrue(plan is not null, "missing smart import plan");
+    AssertEqual("TEST", plan!.Instrument);
+    AssertEqual("M1", plan.TimeFrame);
+    AssertEqual(new DateTime(2026, 7, 10, 9, 30, 0), plan.RequiredStartTime);
+    AssertEqual(new DateTime(2026, 7, 12, 14, 45, 0), plan.RequiredEndTime);
+    AssertEqual(new DateTime(2026, 7, 5), plan.LoadStartDate);
+    AssertEqual(new DateTime(2026, 7, 14), plan.LoadEndDate);
+}
+
+static void SmartImportPlanRejectsMixedTimeframes()
+{
+    var first = NewTrade(EntryMode.Market, TradeSide.Long, new DateTime(2026, 7, 10, 9, 30, 0));
+    var second = NewTrade(EntryMode.Market, TradeSide.Short, new DateTime(2026, 7, 10, 10, 0, 0));
+    second.TimeFrame = "M5";
+
+    var success = ReplayTradeSmartImportPlan.TryCreate(
+        new[] { first, second },
+        daysBefore: 5,
+        daysAfter: 2,
+        out var plan,
+        out var error);
+
+    AssertTrue(!success, "mixed timeframe CSV should be rejected");
+    AssertEqual<ReplayTradeSmartImportPlan?>(null, plan);
+    AssertTrue(error.Contains("one timeframe", StringComparison.Ordinal), error);
 }
 
 static void StoreSavesAndLoadsJson()
