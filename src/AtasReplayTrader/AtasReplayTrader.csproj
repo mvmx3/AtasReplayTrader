@@ -1,12 +1,14 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
-    <TargetFramework>net8.0-windows</TargetFramework>
+    <TargetFramework>net10.0-windows</TargetFramework>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <AssemblyName>AtasReplayTrader</AssemblyName>
     <RootNamespace>AtasReplayTrader</RootNamespace>
     <UseWPF>true</UseWPF>
     <UseWindowsForms>true</UseWindowsForms>
+    <AtasInstallDir Condition="'$(AtasInstallDir)' == '' and Exists('D:\ATAS Platform2\ATAS.Indicators.dll')">D:\ATAS Platform2</AtasInstallDir>
+    <AtasInstallDir Condition="'$(AtasInstallDir)' == '' and Exists('C:\Program Files (x86)\ATAS Platform\ATAS.Indicators.dll')">C:\Program Files (x86)\ATAS Platform</AtasInstallDir>
   </PropertyGroup>
 
   <ItemGroup>
@@ -15,28 +17,32 @@
              LinkBase="Core" />
 
     <Reference Include="ATAS.Indicators">
-      <HintPath>C:\Program Files (x86)\ATAS Platform\ATAS.Indicators.dll</HintPath>
+      <HintPath>$(AtasInstallDir)\ATAS.Indicators.dll</HintPath>
       <Private>false</Private>
     </Reference>
     <Reference Include="ATAS.DataFeedsCore">
-      <HintPath>C:\Program Files (x86)\ATAS Platform\ATAS.DataFeedsCore.dll</HintPath>
+      <HintPath>$(AtasInstallDir)\ATAS.DataFeedsCore.dll</HintPath>
       <Private>false</Private>
     </Reference>
     <Reference Include="Utils.Common">
-      <HintPath>C:\Program Files (x86)\ATAS Platform\Utils.Common.dll</HintPath>
+      <HintPath>$(AtasInstallDir)\Utils.Common.dll</HintPath>
       <Private>false</Private>
     </Reference>
     <Reference Include="OFT.Rendering">
-      <HintPath>C:\Program Files (x86)\ATAS Platform\OFT.Rendering.dll</HintPath>
+      <HintPath>$(AtasInstallDir)\OFT.Rendering.dll</HintPath>
       <Private>false</Private>
     </Reference>
     <Reference Include="OFT.Rendering.Wpf">
-      <HintPath>C:\Program Files (x86)\ATAS Platform\OFT.Rendering.Wpf.dll</HintPath>
+      <HintPath>$(AtasInstallDir)\OFT.Rendering.Wpf.dll</HintPath>
       <Private>false</Private>
     </Reference>
     <Reference Include="System.Drawing.Common">
-      <HintPath>C:\Program Files (x86)\ATAS Platform\System.Drawing.Common.dll</HintPath>
+      <HintPath>$(AtasInstallDir)\System.Drawing.Common.dll</HintPath>
       <Private>false</Private>
     </Reference>
   </ItemGroup>
+
+  <Target Name="ValidateAtasInstallDir" BeforeTargets="ResolveReferences" Condition="'$(AtasInstallDir)' == ''">
+    <Error Text="ATAS installation was not found. Set the AtasInstallDir MSBuild property." />
+  </Target>
 </Project>

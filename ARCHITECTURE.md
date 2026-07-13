@@ -63,7 +63,7 @@ tests 编译包含 AtasReplayTrader.Core 源码
 发布产物保持为单 DLL：
 
 ```text
-src/AtasReplayTrader/bin/Release/net8.0-windows/AtasReplayTrader.dll
+src/AtasReplayTrader/bin/Release/net10.0-windows/AtasReplayTrader.dll
 ```
 
 不要发布 `AtasReplayTrader.Core.dll`。Core 目录只是源码分层，最终会被编译进主 DLL。

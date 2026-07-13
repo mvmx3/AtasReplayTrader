@@ -22,6 +22,8 @@ src\AtasReplayTrader
 
 ## 构建
 
+ATAS 8 需要 .NET 10 SDK。项目会优先使用 `D:\ATAS Platform2`，并兼容默认的 C 盘安装目录；其他安装位置可以通过 `AtasInstallDir` MSBuild 属性指定。
+
 ```powershell
 dotnet build .\src\AtasReplayTrader\AtasReplayTrader.csproj -c Release
 ```

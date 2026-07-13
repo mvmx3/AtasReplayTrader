@@ -1745,25 +1745,32 @@ public class ReplayTradeJournalIndicator : Indicator
 
     private void ShowTagStatistics()
     {
-        List<ReplayTrade> trades;
-        TradeTagCatalog catalog;
-        lock (StoreSync)
+        try
         {
-            trades = LoadTradesForInstrument();
-            catalog = LoadTagCatalogNoLock();
-        }
+            List<ReplayTrade> trades;
+            TradeTagCatalog catalog;
+            lock (StoreSync)
+            {
+                trades = LoadTradesForInstrument();
+                catalog = LoadTagCatalogNoLock();
+            }
 
-        var usedTagIds = trades
-            .SelectMany(x => x.TagIds ?? new List<string>())
-            .ToHashSet(StringComparer.Ordinal);
-        if (usedTagIds.Count == 0)
+            var usedTagIds = trades
+                .SelectMany(x => x.TagIds ?? new List<string>())
+                .ToHashSet(StringComparer.Ordinal);
+            if (usedTagIds.Count == 0)
+            {
+                _lastMessage = "Tag Stats: no tagged trades";
+                return;
+            }
+
+            var previewTrades = BuildBatchPreviewTrades(trades, Math.Clamp(BatchRewardRiskRatio, 0.1m, 20m));
+            ShowTagStatisticsDialog(catalog, trades, previewTrades, BatchRewardRiskRatio);
+        }
+        catch (Exception ex)
         {
-            _lastMessage = "Tag Stats: no tagged trades";
-            return;
+            _lastMessage = $"Tag Stats failed: {ex.Message}";
         }
-
-        var previewTrades = BuildBatchPreviewTrades(trades, Math.Clamp(BatchRewardRiskRatio, 0.1m, 20m));
-        ShowTagStatisticsDialog(catalog, trades, previewTrades, BatchRewardRiskRatio);
     }
 
     private static void ShowTagStatisticsDialog(
@@ -1832,10 +1839,7 @@ public class ReplayTradeJournalIndicator : Indicator
         using var split = new WinForms.SplitContainer
         {
             Dock = WinForms.DockStyle.Fill,
-            Orientation = WinForms.Orientation.Horizontal,
-            SplitterDistance = 310,
-            Panel1MinSize = 180,
-            Panel2MinSize = 180
+            Orientation = WinForms.Orientation.Horizontal
         };
         using var overview = new WinForms.DataGridView
         {
@@ -1961,6 +1965,15 @@ public class ReplayTradeJournalIndicator : Indicator
         minimumBox.ValueChanged += (_, _) => RefreshOverview();
         overview.SelectionChanged += (_, _) => RefreshDetail();
         closeButton.Click += (_, _) => form.Close();
+        form.Shown += (_, _) =>
+        {
+            split.Panel1MinSize = 180;
+            split.Panel2MinSize = 180;
+            split.SplitterDistance = Math.Clamp(
+                310,
+                split.Panel1MinSize,
+                Math.Max(split.Panel1MinSize, split.Height - split.Panel2MinSize - split.SplitterWidth));
+        };
 
         RefreshOverview();
         form.ShowDialog();

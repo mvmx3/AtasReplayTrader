@@ -295,7 +295,7 @@ dotnet build .\AtasReplayTrader.csproj -c Release
 构建输出：
 
 ```text
-bin\Release\net8.0-windows\AtasReplayTrader.dll
+bin\Release\net10.0-windows\AtasReplayTrader.dll
 ```
 
 发布用 DLL 当前保存在仓库根目录的本地 `release` 文件夹，并通过 GitHub Releases 发布：
