@@ -2,7 +2,7 @@
 
 本文档记录 Tag 与市场偏见功能的讨论结论，作为后续分阶段实现的项目记忆。
 
-当前状态：Phase 1 已完成；Phase 2 Tag 管理 UI 尚未开始。
+当前状态：Phase 1、Phase 2 已完成；Phase 3 当前偏见与交易 Tag 多选编辑尚未开始。
 
 ## 当前实现
 
@@ -13,7 +13,8 @@
 - 只做去空格和完全相同字符串的去重。
 - 已增加独立的 `tag-catalog.json`、稳定 Tag ID 和 catalog store。
 - 指标首次加载旧交易时，会把字符串 Tag 自动迁移到 catalog，并为交易建立 `TagIds`；迁移可重复执行且不会重复创建。
-- 尚未提供 Tag 选择列表或管理 UI。
+- 已在图表 `Context` 行提供 `Manage Tags`，支持搜索、增加、改名、启用/停用、使用次数和受保护删除。
+- 交易编辑窗口尚未提供 Tag 多选列表，仍使用旧文本框。
 - `trades.json` 已保存偏见和 Tag ID；CSV 仍只保存 Tag 名称，等待 Phase 4 扩展。
 - `Export tag filter` 仍然通过手动输入名称筛选，匹配任意标签。
 - 当前没有按 Tag 或偏见统计。
@@ -162,7 +163,7 @@ replayTagIds
 
 这一阶段先不改主要操作 UI。
 
-### Phase 2：Tag 管理 UI
+### Phase 2：Tag 管理 UI（已完成）
 
 - 增加 Tag 列表管理窗口。
 - 支持 Add、Rename、Delete/停用、搜索和使用次数。

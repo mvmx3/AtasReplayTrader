@@ -129,6 +129,60 @@ public static class TradeTagCatalogService
         return true;
     }
 
+    public static bool SetActive(TradeTagCatalog catalog, string id, bool active, out string error)
+    {
+        var definition = FindById(catalog, id);
+        if (definition is null)
+        {
+            error = "Tag was not found";
+            return false;
+        }
+
+        definition.Active = active;
+        definition.UpdatedAt = DateTime.Now;
+        error = string.Empty;
+        return true;
+    }
+
+    public static int CountUsage(IEnumerable<ReplayTrade> trades, string tagId)
+    {
+        return trades.Count(trade => trade.TagIds?.Contains(tagId, StringComparer.Ordinal) == true);
+    }
+
+    public static bool Remove(TradeTagCatalog catalog, IEnumerable<ReplayTrade> trades, string id)
+    {
+        var removed = catalog.Tags.RemoveAll(x => string.Equals(x.Id, id, StringComparison.Ordinal)) > 0;
+        if (!removed)
+            return false;
+
+        foreach (var trade in trades)
+            trade.TagIds?.RemoveAll(x => string.Equals(x, id, StringComparison.Ordinal));
+
+        SynchronizeLegacyTags(catalog, trades);
+        return true;
+    }
+
+    public static bool SynchronizeLegacyTags(TradeTagCatalog catalog, IEnumerable<ReplayTrade> trades)
+    {
+        var changed = false;
+        foreach (var trade in trades)
+        {
+            trade.TagIds ??= new List<string>();
+            var removedIds = trade.TagIds.RemoveAll(id => FindById(catalog, id) is null);
+            changed = changed || removedIds > 0;
+
+            var names = ResolveNames(catalog, trade.TagIds).ToList();
+            var current = TradeTags.Normalize(trade.Tags);
+            if (current.SequenceEqual(names, StringComparer.Ordinal))
+                continue;
+
+            trade.Tags = names;
+            changed = true;
+        }
+
+        return changed;
+    }
+
     public static string NormalizeName(string? name) => name?.Trim() ?? string.Empty;
 
     private static TradeTagDefinition CreateDefinition(string name)

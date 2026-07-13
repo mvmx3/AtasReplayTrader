@@ -384,6 +384,17 @@ static void TagCatalogMigratesLegacyTags()
     AssertTrue(TradeTagCatalogService.TryRename(catalog, first.TagIds[0], "Structure Breakout", out var renameError), renameError);
     AssertEqual("Structure Breakout", TradeTagCatalogService.FindById(catalog, first.TagIds[0])?.Name);
     AssertTrue(!TradeTagCatalogService.TryAdd(catalog, " structure breakout ", out _, out _), "duplicate tag name should be rejected");
+    AssertTrue(TradeTagCatalogService.SynchronizeLegacyTags(catalog, new[] { first, second }), "rename should update legacy tag names");
+    AssertEqual("Structure Breakout", first.Tags[0]);
+    AssertEqual(2, TradeTagCatalogService.CountUsage(new[] { first, second }, first.TagIds[0]));
+    AssertTrue(TradeTagCatalogService.SetActive(catalog, first.TagIds[0], false, out var activeError), activeError);
+    AssertTrue(!TradeTagCatalogService.FindById(catalog, first.TagIds[0])!.Active, "tag should be disabled");
+
+    var removedId = first.TagIds[0];
+    AssertTrue(TradeTagCatalogService.Remove(catalog, new[] { first, second }, removedId), "tag should be removed");
+    AssertTrue(!first.TagIds.Contains(removedId), "removed tag id should leave first trade");
+    AssertTrue(!second.TagIds.Contains(removedId), "removed tag id should leave second trade");
+    AssertTrue(!first.Tags.Contains("Structure Breakout"), "removed tag name should leave legacy fields");
 }
 
 static void TagCatalogStoreSavesAndLoadsJson()

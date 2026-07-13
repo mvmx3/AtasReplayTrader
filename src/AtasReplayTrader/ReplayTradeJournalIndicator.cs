@@ -477,6 +477,9 @@ public class ReplayTradeJournalIndicator : Indicator
             case "note":
                 EditSelectedTradeNotes();
                 break;
+            case "manage-tags":
+                ManageTradeTags();
+                break;
             case "exit-bar":
                 BeginExitBarSelection();
                 break;
@@ -1233,6 +1236,12 @@ public class ReplayTradeJournalIndicator : Indicator
             Math.Max(330, EstimateToolbarTextWidth(refStatsText) + 12),
             height,
             _showReferenceStatisticsPanel);
+
+        x = rowStartX;
+        y += height + gap;
+        x = DrawPanel(context, font, "Context", x, y, 82, height);
+        x += gap;
+        DrawButton(context, font, "manage-tags", "Manage Tags", x, y, 116, height, false);
     }
 
     private int DrawButton(RenderContext context, RenderFont font, string key, string text, int x, int y, int width, int height, bool active, Color? fill = null)
@@ -1644,6 +1653,268 @@ public class ReplayTradeJournalIndicator : Indicator
         }
 
         _lastMessage = "Trade tags and notes updated";
+    }
+
+    private void ManageTradeTags()
+    {
+        StoreState state;
+        TradeTagCatalog catalog;
+        lock (StoreSync)
+        {
+            state = LoadStateNoLock();
+            catalog = LoadTagCatalogNoLock();
+        }
+
+        if (!ShowTagManagerDialog(catalog, state.Trades))
+            return;
+
+        lock (StoreSync)
+        {
+            var latestState = LoadStateNoLock();
+            TradeTagCatalogService.SynchronizeLegacyTags(catalog, latestState.Trades);
+            SaveTagCatalogNoLock(catalog);
+            SaveStateNoLock(latestState);
+        }
+
+        _lastMessage = $"Tag catalog updated: {catalog.Tags.Count(x => x.Active)} active";
+    }
+
+    private static bool ShowTagManagerDialog(TradeTagCatalog catalog, IReadOnlyList<ReplayTrade> trades)
+    {
+        var changed = false;
+        using var form = new WinForms.Form
+        {
+            Text = "Manage Trade Tags",
+            TopMost = true,
+            StartPosition = WinForms.FormStartPosition.CenterScreen,
+            Width = 620,
+            Height = 460,
+            MinimizeBox = false,
+            MaximizeBox = false
+        };
+
+        using var searchPanel = new WinForms.Panel
+        {
+            Dock = WinForms.DockStyle.Top,
+            Height = 46,
+            Padding = new WinForms.Padding(10, 10, 10, 6)
+        };
+        using var searchLabel = new WinForms.Label
+        {
+            Text = "Search",
+            AutoSize = true,
+            Left = 10,
+            Top = 15
+        };
+        using var searchBox = new WinForms.TextBox
+        {
+            Left = 72,
+            Top = 11,
+            Width = 510,
+            Anchor = WinForms.AnchorStyles.Left | WinForms.AnchorStyles.Top | WinForms.AnchorStyles.Right
+        };
+        searchPanel.Controls.Add(searchLabel);
+        searchPanel.Controls.Add(searchBox);
+
+        using var grid = new WinForms.DataGridView
+        {
+            Dock = WinForms.DockStyle.Fill,
+            ReadOnly = true,
+            MultiSelect = false,
+            SelectionMode = WinForms.DataGridViewSelectionMode.FullRowSelect,
+            AllowUserToAddRows = false,
+            AllowUserToDeleteRows = false,
+            AllowUserToResizeRows = false,
+            RowHeadersVisible = false,
+            AutoSizeColumnsMode = WinForms.DataGridViewAutoSizeColumnsMode.Fill
+        };
+        grid.Columns.Add(new WinForms.DataGridViewTextBoxColumn { Name = "Name", HeaderText = "Tag", FillWeight = 65 });
+        grid.Columns.Add(new WinForms.DataGridViewTextBoxColumn { Name = "Status", HeaderText = "Status", FillWeight = 18 });
+        grid.Columns.Add(new WinForms.DataGridViewTextBoxColumn { Name = "Usage", HeaderText = "Trades", FillWeight = 17 });
+
+        using var buttonPanel = new WinForms.FlowLayoutPanel
+        {
+            Dock = WinForms.DockStyle.Bottom,
+            Height = 52,
+            Padding = new WinForms.Padding(10, 8, 10, 8),
+            FlowDirection = WinForms.FlowDirection.LeftToRight,
+            WrapContents = false
+        };
+        using var addButton = new WinForms.Button { Text = "Add", Width = 88, Height = 30 };
+        using var renameButton = new WinForms.Button { Text = "Rename", Width = 88, Height = 30 };
+        using var activeButton = new WinForms.Button { Text = "Enable/Disable", Width = 110, Height = 30 };
+        using var deleteButton = new WinForms.Button { Text = "Delete", Width = 88, Height = 30 };
+        using var closeButton = new WinForms.Button { Text = "Close", Width = 88, Height = 30 };
+        buttonPanel.Controls.Add(addButton);
+        buttonPanel.Controls.Add(renameButton);
+        buttonPanel.Controls.Add(activeButton);
+        buttonPanel.Controls.Add(deleteButton);
+        buttonPanel.Controls.Add(closeButton);
+
+        string? SelectedTagId() => grid.CurrentRow?.Tag as string;
+
+        void RefreshRows(string? preferredId = null)
+        {
+            preferredId ??= SelectedTagId();
+            var query = searchBox.Text.Trim();
+            grid.Rows.Clear();
+
+            foreach (var definition in catalog.Tags
+                         .Where(x => query.Length == 0 || x.Name.Contains(query, StringComparison.OrdinalIgnoreCase))
+                         .OrderByDescending(x => x.Active)
+                         .ThenBy(x => x.Name, StringComparer.OrdinalIgnoreCase))
+            {
+                var index = grid.Rows.Add(
+                    definition.Name,
+                    definition.Active ? "Active" : "Disabled",
+                    TradeTagCatalogService.CountUsage(trades, definition.Id));
+                grid.Rows[index].Tag = definition.Id;
+                if (string.Equals(definition.Id, preferredId, StringComparison.Ordinal))
+                    grid.Rows[index].Selected = true;
+            }
+        }
+
+        addButton.Click += (_, _) =>
+        {
+            if (!TryPromptText(form, "Add Tag", "Tag name", string.Empty, out var name))
+                return;
+
+            if (!TradeTagCatalogService.TryAdd(catalog, name, out var definition, out var error))
+            {
+                WinForms.MessageBox.Show(form, error, "Add Tag", WinForms.MessageBoxButtons.OK, WinForms.MessageBoxIcon.Warning);
+                return;
+            }
+
+            changed = true;
+            RefreshRows(definition!.Id);
+        };
+
+        renameButton.Click += (_, _) =>
+        {
+            var id = SelectedTagId();
+            var definition = TradeTagCatalogService.FindById(catalog, id);
+            if (definition is null)
+                return;
+
+            if (!TryPromptText(form, "Rename Tag", "Tag name", definition.Name, out var name))
+                return;
+
+            if (!TradeTagCatalogService.TryRename(catalog, definition.Id, name, out var error))
+            {
+                WinForms.MessageBox.Show(form, error, "Rename Tag", WinForms.MessageBoxButtons.OK, WinForms.MessageBoxIcon.Warning);
+                return;
+            }
+
+            changed = true;
+            RefreshRows(definition.Id);
+        };
+
+        activeButton.Click += (_, _) =>
+        {
+            var id = SelectedTagId();
+            var definition = TradeTagCatalogService.FindById(catalog, id);
+            if (definition is null)
+                return;
+
+            if (!TradeTagCatalogService.SetActive(catalog, definition.Id, !definition.Active, out var error))
+            {
+                WinForms.MessageBox.Show(form, error, "Update Tag", WinForms.MessageBoxButtons.OK, WinForms.MessageBoxIcon.Warning);
+                return;
+            }
+
+            changed = true;
+            RefreshRows(definition.Id);
+        };
+
+        deleteButton.Click += (_, _) =>
+        {
+            var id = SelectedTagId();
+            var definition = TradeTagCatalogService.FindById(catalog, id);
+            if (definition is null)
+                return;
+
+            var usage = TradeTagCatalogService.CountUsage(trades, definition.Id);
+            if (usage > 0)
+            {
+                var result = WinForms.MessageBox.Show(
+                    form,
+                    $"Tag '{definition.Name}' is used by {usage} trades.\n\nYes: permanently remove it from those trades.\nNo: disable it but keep history.\nCancel: do nothing.",
+                    "Delete Tag",
+                    WinForms.MessageBoxButtons.YesNoCancel,
+                    WinForms.MessageBoxIcon.Warning);
+
+                if (result == WinForms.DialogResult.Cancel)
+                    return;
+
+                if (result == WinForms.DialogResult.No)
+                {
+                    TradeTagCatalogService.SetActive(catalog, definition.Id, false, out _);
+                    changed = true;
+                    RefreshRows(definition.Id);
+                    return;
+                }
+            }
+            else
+            {
+                var result = WinForms.MessageBox.Show(
+                    form,
+                    $"Delete unused tag '{definition.Name}'?",
+                    "Delete Tag",
+                    WinForms.MessageBoxButtons.YesNo,
+                    WinForms.MessageBoxIcon.Question);
+                if (result != WinForms.DialogResult.Yes)
+                    return;
+            }
+
+            if (TradeTagCatalogService.Remove(catalog, trades, definition.Id))
+            {
+                changed = true;
+                RefreshRows();
+            }
+        };
+
+        searchBox.TextChanged += (_, _) => RefreshRows();
+        closeButton.Click += (_, _) => form.Close();
+
+        form.Controls.Add(grid);
+        form.Controls.Add(buttonPanel);
+        form.Controls.Add(searchPanel);
+        RefreshRows();
+        form.ShowDialog();
+        return changed;
+    }
+
+    private static bool TryPromptText(WinForms.IWin32Window owner, string title, string label, string initialValue, out string value)
+    {
+        value = initialValue;
+        using var form = new WinForms.Form
+        {
+            Text = title,
+            TopMost = true,
+            StartPosition = WinForms.FormStartPosition.CenterParent,
+            Width = 420,
+            Height = 155,
+            MinimizeBox = false,
+            MaximizeBox = false,
+            FormBorderStyle = WinForms.FormBorderStyle.FixedDialog
+        };
+        using var labelControl = new WinForms.Label { Text = label, Left = 12, Top = 16, AutoSize = true };
+        using var textBox = new WinForms.TextBox { Text = initialValue, Left = 12, Top = 40, Width = 378 };
+        using var ok = new WinForms.Button { Text = "OK", DialogResult = WinForms.DialogResult.OK, Left = 214, Top = 76, Width = 84 };
+        using var cancel = new WinForms.Button { Text = "Cancel", DialogResult = WinForms.DialogResult.Cancel, Left = 306, Top = 76, Width = 84 };
+
+        form.Controls.Add(labelControl);
+        form.Controls.Add(textBox);
+        form.Controls.Add(ok);
+        form.Controls.Add(cancel);
+        form.AcceptButton = ok;
+        form.CancelButton = cancel;
+
+        if (form.ShowDialog(owner) != WinForms.DialogResult.OK)
+            return false;
+
+        value = textBox.Text.Trim();
+        return true;
     }
 
     private static bool TryEditNotesDialog(ReplayTrade trade, out List<string> tags, out string note1, out string note2, out string note3)
@@ -2098,6 +2369,16 @@ public class ReplayTradeJournalIndicator : Indicator
     private void SaveStateNoLock(StoreState state)
     {
         new ReplayTradeStore(StorePath()).Save(state);
+    }
+
+    private TradeTagCatalog LoadTagCatalogNoLock()
+    {
+        return new TradeTagCatalogStore(TagCatalogPath()).Load();
+    }
+
+    private void SaveTagCatalogNoLock(TradeTagCatalog catalog)
+    {
+        new TradeTagCatalogStore(TagCatalogPath()).Save(catalog);
     }
 
     private void ExportCsv()
