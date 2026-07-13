@@ -501,6 +501,9 @@ public class ReplayTradeJournalIndicator : Indicator
             case "manage-tags":
                 ManageTradeTags();
                 break;
+            case "tag-stats":
+                ShowTagStatistics();
+                break;
             case "exit-bar":
                 BeginExitBarSelection();
                 break;
@@ -1275,7 +1278,9 @@ public class ReplayTradeJournalIndicator : Indicator
         x += gap;
         x = DrawButton(context, font, "bias-short", "空头偏见", x, y, 96, height, CurrentBias == MarketBias.ShortBias);
         x += gap + 12;
-        DrawButton(context, font, "manage-tags", "Manage Tags", x, y, 116, height, false);
+        x = DrawButton(context, font, "manage-tags", "Manage Tags", x, y, 116, height, false);
+        x += gap;
+        DrawButton(context, font, "tag-stats", "Tag Stats", x, y, 96, height, false);
     }
 
     private int DrawButton(RenderContext context, RenderFont font, string key, string text, int x, int y, int width, int height, bool active, Color? fill = null)
@@ -1715,6 +1720,240 @@ public class ReplayTradeJournalIndicator : Indicator
         }
 
         _lastMessage = $"Tag catalog updated: {catalog.Tags.Count(x => x.Active)} active";
+    }
+
+    private void ShowTagStatistics()
+    {
+        List<ReplayTrade> trades;
+        TradeTagCatalog catalog;
+        lock (StoreSync)
+        {
+            trades = LoadTradesForInstrument();
+            catalog = LoadTagCatalogNoLock();
+        }
+
+        var usedTagIds = trades
+            .SelectMany(x => x.TagIds ?? new List<string>())
+            .ToHashSet(StringComparer.Ordinal);
+        if (usedTagIds.Count == 0)
+        {
+            _lastMessage = "Tag Stats: no tagged trades";
+            return;
+        }
+
+        var previewTrades = BuildBatchPreviewTrades(trades, Math.Clamp(BatchRewardRiskRatio, 0.1m, 20m));
+        ShowTagStatisticsDialog(catalog, trades, previewTrades, BatchRewardRiskRatio);
+    }
+
+    private static void ShowTagStatisticsDialog(
+        TradeTagCatalog catalog,
+        IReadOnlyList<ReplayTrade> actualTrades,
+        IReadOnlyList<ReplayTrade> batchTrades,
+        decimal batchRewardRiskRatio)
+    {
+        using var form = new WinForms.Form
+        {
+            Text = "Tag Statistics",
+            TopMost = true,
+            StartPosition = WinForms.FormStartPosition.CenterScreen,
+            Width = 1120,
+            Height = 700,
+            MinimumSize = new Size(860, 560)
+        };
+
+        using var root = new WinForms.TableLayoutPanel
+        {
+            Dock = WinForms.DockStyle.Fill,
+            ColumnCount = 1,
+            RowCount = 2,
+            Padding = new WinForms.Padding(8)
+        };
+        root.ColumnStyles.Add(new WinForms.ColumnStyle(WinForms.SizeType.Percent, 100));
+        root.RowStyles.Add(new WinForms.RowStyle(WinForms.SizeType.Absolute, 42));
+        root.RowStyles.Add(new WinForms.RowStyle(WinForms.SizeType.Percent, 100));
+
+        using var controls = new WinForms.FlowLayoutPanel
+        {
+            Dock = WinForms.DockStyle.Fill,
+            FlowDirection = WinForms.FlowDirection.LeftToRight,
+            WrapContents = false
+        };
+        using var searchLabel = new WinForms.Label { Text = "Search", AutoSize = true, Margin = new WinForms.Padding(3, 9, 3, 0) };
+        using var searchBox = new WinForms.TextBox { Width = 220, Margin = new WinForms.Padding(3, 5, 12, 0) };
+        using var modeLabel = new WinForms.Label { Text = "View", AutoSize = true, Margin = new WinForms.Padding(3, 9, 3, 0) };
+        using var modeBox = new WinForms.ComboBox
+        {
+            DropDownStyle = WinForms.ComboBoxStyle.DropDownList,
+            Width = 120,
+            Margin = new WinForms.Padding(3, 5, 12, 0)
+        };
+        modeBox.Items.Add("Actual");
+        modeBox.Items.Add($"Batch {batchRewardRiskRatio:0.##}");
+        modeBox.SelectedIndex = 0;
+        using var minimumLabel = new WinForms.Label { Text = "Min trades", AutoSize = true, Margin = new WinForms.Padding(3, 9, 3, 0) };
+        using var minimumBox = new WinForms.NumericUpDown
+        {
+            Minimum = 1,
+            Maximum = 10000,
+            Value = 1,
+            Width = 72,
+            Margin = new WinForms.Padding(3, 5, 12, 0)
+        };
+        using var closeButton = new WinForms.Button { Text = "Close", Width = 84, Height = 28, Margin = new WinForms.Padding(12, 3, 0, 0) };
+        controls.Controls.Add(searchLabel);
+        controls.Controls.Add(searchBox);
+        controls.Controls.Add(modeLabel);
+        controls.Controls.Add(modeBox);
+        controls.Controls.Add(minimumLabel);
+        controls.Controls.Add(minimumBox);
+        controls.Controls.Add(closeButton);
+
+        using var split = new WinForms.SplitContainer
+        {
+            Dock = WinForms.DockStyle.Fill,
+            Orientation = WinForms.Orientation.Horizontal,
+            SplitterDistance = 310,
+            Panel1MinSize = 180,
+            Panel2MinSize = 180
+        };
+        using var overview = new WinForms.DataGridView
+        {
+            Dock = WinForms.DockStyle.Fill,
+            ReadOnly = true,
+            MultiSelect = false,
+            SelectionMode = WinForms.DataGridViewSelectionMode.FullRowSelect,
+            AllowUserToAddRows = false,
+            AllowUserToDeleteRows = false,
+            AllowUserToResizeRows = false,
+            RowHeadersVisible = false,
+            AutoSizeColumnsMode = WinForms.DataGridViewAutoSizeColumnsMode.Fill
+        };
+        overview.Columns.Add(new WinForms.DataGridViewTextBoxColumn { Name = "Tag", HeaderText = "Tag", FillWeight = 28, SortMode = WinForms.DataGridViewColumnSortMode.Automatic });
+        overview.Columns.Add(new WinForms.DataGridViewTextBoxColumn { Name = "Trades", HeaderText = "Trades", FillWeight = 9, ValueType = typeof(int), SortMode = WinForms.DataGridViewColumnSortMode.Automatic });
+        overview.Columns.Add(new WinForms.DataGridViewTextBoxColumn { Name = "Long", HeaderText = "Long", FillWeight = 8, ValueType = typeof(int), SortMode = WinForms.DataGridViewColumnSortMode.Automatic });
+        overview.Columns.Add(new WinForms.DataGridViewTextBoxColumn { Name = "Short", HeaderText = "Short", FillWeight = 8, ValueType = typeof(int), SortMode = WinForms.DataGridViewColumnSortMode.Automatic });
+        overview.Columns.Add(new WinForms.DataGridViewTextBoxColumn { Name = "WinRate", HeaderText = "Win %", FillWeight = 10, ValueType = typeof(decimal), SortMode = WinForms.DataGridViewColumnSortMode.Automatic });
+        overview.Columns.Add(new WinForms.DataGridViewTextBoxColumn { Name = "AverageR", HeaderText = "Avg R", FillWeight = 10, ValueType = typeof(decimal), SortMode = WinForms.DataGridViewColumnSortMode.Automatic });
+        overview.Columns.Add(new WinForms.DataGridViewTextBoxColumn { Name = "NetR", HeaderText = "Net R", FillWeight = 10, ValueType = typeof(decimal), SortMode = WinForms.DataGridViewColumnSortMode.Automatic });
+        overview.Columns.Add(new WinForms.DataGridViewTextBoxColumn { Name = "Payoff", HeaderText = "Payoff", FillWeight = 10, ValueType = typeof(decimal), SortMode = WinForms.DataGridViewColumnSortMode.Automatic });
+        overview.Columns.Add(new WinForms.DataGridViewTextBoxColumn { Name = "Sharpe", HeaderText = "Trade Sharpe", FillWeight = 13, ValueType = typeof(decimal), SortMode = WinForms.DataGridViewColumnSortMode.Automatic });
+        overview.Columns.Add(new WinForms.DataGridViewTextBoxColumn { Name = "Drawdown", HeaderText = "Max DD", FillWeight = 11, ValueType = typeof(decimal), SortMode = WinForms.DataGridViewColumnSortMode.Automatic });
+        foreach (WinForms.DataGridViewColumn column in overview.Columns)
+        {
+            if (column.ValueType == typeof(decimal))
+                column.DefaultCellStyle.Format = "0.####";
+        }
+
+        using var detail = new WinForms.DataGridView
+        {
+            Dock = WinForms.DockStyle.Fill,
+            ReadOnly = true,
+            MultiSelect = false,
+            AllowUserToAddRows = false,
+            AllowUserToDeleteRows = false,
+            AllowUserToResizeRows = false,
+            RowHeadersVisible = false,
+            AutoSizeColumnsMode = WinForms.DataGridViewAutoSizeColumnsMode.Fill
+        };
+        detail.Columns.Add(new WinForms.DataGridViewTextBoxColumn { Name = "Metric", HeaderText = "Metric", FillWeight = 28 });
+        detail.Columns.Add(new WinForms.DataGridViewTextBoxColumn { Name = "Tagged", HeaderText = "Tagged Actual", FillWeight = 18 });
+        detail.Columns.Add(new WinForms.DataGridViewTextBoxColumn { Name = "Other", HeaderText = "Other Trades", FillWeight = 18 });
+        detail.Columns.Add(new WinForms.DataGridViewTextBoxColumn { Name = "Batch", HeaderText = $"Tagged Batch {batchRewardRiskRatio:0.##}", FillWeight = 20 });
+        detail.Columns.Add(new WinForms.DataGridViewTextBoxColumn { Name = "Difference", HeaderText = "Tag - Other", FillWeight = 16 });
+
+        split.Panel1.Controls.Add(overview);
+        split.Panel2.Controls.Add(detail);
+        root.Controls.Add(controls, 0, 0);
+        root.Controls.Add(split, 0, 1);
+        form.Controls.Add(root);
+
+        var usedDefinitions = catalog.Tags
+            .Where(definition => actualTrades.Any(trade => TradeHasTag(trade, definition.Id)))
+            .ToList();
+
+        string? SelectedTagId() => overview.CurrentRow?.Tag as string;
+
+        void RefreshDetail()
+        {
+            detail.Rows.Clear();
+            var tagId = SelectedTagId();
+            if (string.IsNullOrWhiteSpace(tagId))
+                return;
+
+            var tagged = TradeStatistics.Calculate(actualTrades.Where(x => TradeHasTag(x, tagId)));
+            var other = TradeStatistics.Calculate(actualTrades.Where(x => !TradeHasTag(x, tagId)));
+            var batch = TradeStatistics.Calculate(batchTrades.Where(x => TradeHasTag(x, tagId)));
+
+            detail.Rows.Add("交易笔数", tagged.TradeCount, other.TradeCount, batch.TradeCount, string.Empty);
+            detail.Rows.Add("多 / 空", $"{tagged.LongTrades} / {tagged.ShortTrades}", $"{other.LongTrades} / {other.ShortTrades}", $"{batch.LongTrades} / {batch.ShortTrades}", string.Empty);
+            detail.Rows.Add("胜率", FormatPercent(tagged.WinRate), FormatPercent(other.WinRate), FormatPercent(batch.WinRate), FormatSigned(tagged.WinRate - other.WinRate, "%"));
+            detail.Rows.Add("平均 R", FormatRatio(tagged.AverageR), FormatRatio(other.AverageR), FormatRatio(batch.AverageR), FormatSigned(tagged.AverageR - other.AverageR));
+            detail.Rows.Add("总 R", FormatRatio(tagged.NetR), FormatRatio(other.NetR), FormatRatio(batch.NetR), FormatSigned(tagged.NetR - other.NetR));
+            detail.Rows.Add("盈亏比", FormatRatio(tagged.PayoffRatio), FormatRatio(other.PayoffRatio), FormatRatio(batch.PayoffRatio), FormatSigned(tagged.PayoffRatio - other.PayoffRatio));
+            detail.Rows.Add("交易夏普", FormatRatio(tagged.TradeSharpeRatio), FormatRatio(other.TradeSharpeRatio), FormatRatio(batch.TradeSharpeRatio), FormatSigned(tagged.TradeSharpeRatio - other.TradeSharpeRatio));
+            detail.Rows.Add("日夏普", FormatRatio(tagged.SharpeRatio), FormatRatio(other.SharpeRatio), FormatRatio(batch.SharpeRatio), FormatSigned(tagged.SharpeRatio - other.SharpeRatio));
+            detail.Rows.Add("最大回撤", FormatMoney(tagged.MaxDrawdown), FormatMoney(other.MaxDrawdown), FormatMoney(batch.MaxDrawdown), FormatSigned(tagged.MaxDrawdown - other.MaxDrawdown));
+            detail.Rows.Add("最大连赢", tagged.MaxConsecutiveWins, other.MaxConsecutiveWins, batch.MaxConsecutiveWins, string.Empty);
+            detail.Rows.Add("最大连亏", tagged.MaxConsecutiveLosses, other.MaxConsecutiveLosses, batch.MaxConsecutiveLosses, string.Empty);
+        }
+
+        void RefreshOverview()
+        {
+            var preferredId = SelectedTagId();
+            var source = modeBox.SelectedIndex == 1 ? batchTrades : actualTrades;
+            var query = searchBox.Text.Trim();
+            var minimum = (int)minimumBox.Value;
+            overview.Rows.Clear();
+
+            foreach (var definition in usedDefinitions
+                         .Where(x => query.Length == 0 || x.Name.Contains(query, StringComparison.OrdinalIgnoreCase))
+                         .OrderBy(x => x.Name, StringComparer.OrdinalIgnoreCase))
+            {
+                var stats = TradeStatistics.Calculate(source.Where(x => TradeHasTag(x, definition.Id)));
+                if (stats.TradeCount < minimum)
+                    continue;
+
+                var index = overview.Rows.Add(
+                    definition.Name,
+                    stats.TradeCount,
+                    stats.LongTrades,
+                    stats.ShortTrades,
+                    stats.WinRate,
+                    stats.AverageR,
+                    stats.NetR,
+                    stats.PayoffRatio,
+                    stats.TradeSharpeRatio,
+                    stats.MaxDrawdown);
+                overview.Rows[index].Tag = definition.Id;
+                if (string.Equals(definition.Id, preferredId, StringComparison.Ordinal))
+                    overview.CurrentCell = overview.Rows[index].Cells[0];
+            }
+
+            if (overview.CurrentRow is null && overview.Rows.Count > 0)
+                overview.CurrentCell = overview.Rows[0].Cells[0];
+
+            RefreshDetail();
+        }
+
+        searchBox.TextChanged += (_, _) => RefreshOverview();
+        modeBox.SelectedIndexChanged += (_, _) => RefreshOverview();
+        minimumBox.ValueChanged += (_, _) => RefreshOverview();
+        overview.SelectionChanged += (_, _) => RefreshDetail();
+        closeButton.Click += (_, _) => form.Close();
+
+        RefreshOverview();
+        form.ShowDialog();
+    }
+
+    private static bool TradeHasTag(ReplayTrade trade, string tagId)
+    {
+        return trade.TagIds?.Contains(tagId, StringComparer.Ordinal) == true;
+    }
+
+    private static string FormatSigned(decimal value, string suffix = "")
+    {
+        var prefix = value > 0 ? "+" : string.Empty;
+        return $"{prefix}{value:0.####}{suffix}";
     }
 
     private static bool ShowTagManagerDialog(TradeTagCatalog catalog, IReadOnlyList<ReplayTrade> trades)

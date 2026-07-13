@@ -2,7 +2,7 @@
 
 本文档记录 Tag 与市场偏见功能的讨论结论，作为后续分阶段实现的项目记忆。
 
-当前状态：Phase 1 至 Phase 4 已完成；Phase 5 Tag 与市场偏见统计尚未开始。
+当前状态：Phase 1 至 Phase 4 已完成；Phase 5 的第一版单 Tag Stats 已完成，多 Tag 组合、偏见筛选和 Ref Tag Stats 尚未开始。
 
 ## 当前实现
 
@@ -206,7 +206,9 @@ replayTagIds
 - 按市场偏见提供同类统计。
 - 由偏见和交易方向派生顺偏见、逆偏见和中性偏见交易统计。
 
-第一版范围建议固定为：Tag 总览表、搜索与排序、最低样本量、Actual/Batch 切换、单 Tag 详情、与其他交易对比。多标签组合、偏见筛选和 Ref Tag Stats 后续逐项增加。
+第一版已经完成：图表 `Context` 行提供 `Tag Stats`，打开独立 WinForms 窗口；包含 Tag 总览表、搜索与排序、最低样本量、Actual/Batch 切换、单 Tag 详情，以及“包含该 Tag / 其他交易 / Tag Batch”的对比。
+
+尚未完成：多标签 `Any` / `All` / `Exclude` 组合、市场偏见和交易方向筛选、Ref Tag Stats。
 
 ## 暂不处理
 

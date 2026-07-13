@@ -9,6 +9,8 @@ public sealed class TradeStatistics
     public int ShortTrades { get; init; }
     public decimal GrossPnl { get; init; }
     public decimal NetPnl { get; init; }
+    public decimal NetR { get; init; }
+    public decimal AverageR { get; init; }
     public decimal MaxDrawdown { get; init; }
     public string MaxDrawdownTime { get; init; } = string.Empty;
     public decimal MaxRelativeDrawdown { get; init; }
@@ -101,6 +103,8 @@ public sealed class TradeStatistics
             ShortTrades = completed.Count(x => x.Side == TradeSide.Short),
             GrossPnl = RoundDisplay(pnls.Sum()),
             NetPnl = RoundDisplay(pnls.Sum()),
+            NetR = RoundDisplay(tradeReturns.Sum()),
+            AverageR = RoundDisplay(tradeReturns.Average()),
             MaxDrawdown = RoundDisplay(maxDrawdown),
             MaxDrawdownTime = maxDrawdownTime,
             MaxRelativeDrawdown = peak <= 0 ? 0 : RoundDisplay(maxDrawdown / peak * 100m),

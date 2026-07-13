@@ -323,6 +323,8 @@ static void StatisticsCountCompletedTrades()
     AssertEqual(1, stats.WinningTrades);
     AssertEqual(1, stats.LosingTrades);
     AssertEqual(50m, stats.WinRate);
+    AssertEqual(1m, stats.NetR);
+    AssertEqual(0.5m, stats.AverageR);
     AssertTrue(stats.TradeSharpeRatio > 0, "trade sharpe should be available for same-day trades");
     AssertEqual(0m, stats.SharpeRatio);
     AssertEqual(1, stats.OpenTrades);
