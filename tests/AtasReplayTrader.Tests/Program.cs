@@ -29,6 +29,7 @@ var tests = new (string Name, Action Run)[]
     ("legacy csv defaults bias and tag ids", LegacyCsvDefaultsBiasAndTagIds),
     ("smart import plan uses buffered trade dates", SmartImportPlanUsesBufferedTradeDates),
     ("smart import plan rejects mixed timeframes", SmartImportPlanRejectsMixedTimeframes),
+    ("smart import pending store saves loads and deletes", SmartImportPendingStoreSavesLoadsAndDeletes),
     ("store saves and loads json", StoreSavesAndLoadsJson),
     ("atas workbook exports package", AtasWorkbookExportsPackage)
 };
@@ -657,6 +658,49 @@ static void SmartImportPlanRejectsMixedTimeframes()
     AssertTrue(!success, "mixed timeframe CSV should be rejected");
     AssertEqual<ReplayTradeSmartImportPlan?>(null, plan);
     AssertTrue(error.Contains("one timeframe", StringComparison.Ordinal), error);
+}
+
+static void SmartImportPendingStoreSavesLoadsAndDeletes()
+{
+    var root = Path.Combine(Path.GetTempPath(), "AtasReplayTraderTests", Guid.NewGuid().ToString("N"));
+    var path = Path.Combine(root, "smart-import-pending.json");
+    var store = new ReplayTradeSmartImportStore(path);
+    var trade = NewTrade(EntryMode.Limit, TradeSide.Long, new DateTime(2026, 7, 10, 9, 30, 0));
+    trade.Id = "smart-store-trade";
+    var request = new ReplayTradeSmartImportRequest
+    {
+        Id = "smart-store-request",
+        Path = @"C:\imports\trades.csv",
+        Trades = new List<ReplayTrade> { trade },
+        Plan = new ReplayTradeSmartImportPlan
+        {
+            Instrument = "TEST",
+            TimeFrame = "M1",
+            RequiredStartTime = new DateTime(2026, 7, 10, 9, 30, 0),
+            RequiredEndTime = new DateTime(2026, 7, 10, 10, 0, 0),
+            LoadStartDate = new DateTime(2026, 7, 3),
+            LoadEndDate = new DateTime(2026, 7, 12)
+        },
+        CreatedAtUtc = new DateTime(2026, 7, 10, 1, 0, 0, DateTimeKind.Utc)
+    };
+
+    store.Save(request);
+    var restored = store.Load();
+
+    AssertTrue(restored is not null, "missing pending smart import request");
+    AssertEqual(request.Id, restored!.Id);
+    AssertEqual(request.Path, restored.Path);
+    AssertEqual(request.CreatedAtUtc, restored.CreatedAtUtc);
+    AssertEqual(1, restored.Trades.Count);
+    AssertEqual(trade.Id, restored.Trades[0].Id);
+    AssertEqual(request.Plan.Instrument, restored.Plan.Instrument);
+    AssertEqual(request.Plan.TimeFrame, restored.Plan.TimeFrame);
+    AssertEqual(request.Plan.LoadStartDate, restored.Plan.LoadStartDate);
+    AssertEqual(request.Plan.LoadEndDate, restored.Plan.LoadEndDate);
+
+    store.Delete();
+    AssertEqual<ReplayTradeSmartImportRequest?>(null, store.Load());
+    Directory.Delete(root, recursive: true);
 }
 
 static void StoreSavesAndLoadsJson()

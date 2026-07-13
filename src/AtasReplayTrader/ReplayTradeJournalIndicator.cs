@@ -45,13 +45,15 @@ public class ReplayTradeJournalIndicator : Indicator
 
     private sealed class PendingSmartImport
     {
-        public string Id { get; init; } = string.Empty;
-        public string Path { get; init; } = string.Empty;
-        public List<ReplayTrade> Trades { get; init; } = new();
-        public ReplayTradeSmartImportPlan Plan { get; init; } = new();
+        public ReplayTradeSmartImportRequest Request { get; init; } = new();
         public int MinimumCalculationGeneration { get; set; }
         public DateTime AllowCurrentContextAfterUtc { get; set; }
         public bool AutomationCompleted { get; set; }
+
+        public string Id => Request.Id;
+        public string Path => Request.Path;
+        public List<ReplayTrade> Trades => Request.Trades;
+        public ReplayTradeSmartImportPlan Plan => Request.Plan;
     }
 
     private sealed class TagSelectionItem
@@ -80,6 +82,7 @@ public class ReplayTradeJournalIndicator : Indicator
     private string? _pendingExitBarTradeId;
     private int _lastCalculatedBar = -1;
     private int _calculationGeneration;
+    private bool _pendingSmartImportRestoreAttempted;
     private bool _showStatisticsPanel;
     private bool _showReferenceStatisticsPanel;
     private bool _showCurrentTrades = true;
@@ -186,6 +189,7 @@ public class ReplayTradeJournalIndicator : Indicator
 
     protected override void OnCalculate(int bar, decimal value)
     {
+        TryRestorePendingSmartImport();
         _lastCalculatedBar = Math.Max(_lastCalculatedBar, bar);
 
         var candle = GetCandle(bar);
@@ -294,7 +298,7 @@ public class ReplayTradeJournalIndicator : Indicator
             _pendingLimit = null;
             _pendingManualTarget = null;
             _pendingExitBarTradeId = null;
-            _pendingSmartImport = null;
+            CancelPendingSmartImport();
             _selectedTradeId = null;
             _lastMessage = "Cancelled";
             e.Handled = true;
@@ -2474,7 +2478,7 @@ public class ReplayTradeJournalIndicator : Indicator
         _pendingLimit = null;
         _pendingManualTarget = null;
         _pendingExitBarTradeId = null;
-        _pendingSmartImport = null;
+        CancelPendingSmartImport();
         _selectedTradeId = null;
         _lastMessage = "Cleared instrument trades and signals";
     }
@@ -2941,6 +2945,8 @@ public class ReplayTradeJournalIndicator : Indicator
             if (string.IsNullOrWhiteSpace(importPath))
                 return;
 
+            CancelPendingSmartImport();
+
             var importedTrades = ReadReplayTradesFromCsv(importPath);
             if (importedTrades.Count == 0)
             {
@@ -2980,7 +2986,7 @@ public class ReplayTradeJournalIndicator : Indicator
             if (string.IsNullOrWhiteSpace(importPath))
                 return;
 
-            _pendingSmartImport = null;
+            CancelPendingSmartImport();
 
             var importedTrades = ReadReplayTradesFromCsv(importPath);
             if (!ReplayTradeSmartImportPlan.TryCreate(
@@ -3005,13 +3011,24 @@ public class ReplayTradeJournalIndicator : Indicator
             var pendingId = Guid.NewGuid().ToString("N");
             _pendingSmartImport = new PendingSmartImport
             {
-                Id = pendingId,
-                Path = importPath,
-                Trades = importedTrades,
-                Plan = plan,
+                Request = new ReplayTradeSmartImportRequest
+                {
+                    Id = pendingId,
+                    Path = importPath,
+                    Trades = importedTrades,
+                    Plan = plan,
+                    CreatedAtUtc = DateTime.UtcNow
+                },
                 MinimumCalculationGeneration = _calculationGeneration + 1,
                 AllowCurrentContextAfterUtc = DateTime.UtcNow.AddSeconds(15)
             };
+
+            if (!PersistPendingSmartImport(_pendingSmartImport, out var persistError))
+            {
+                _pendingSmartImport = null;
+                _lastMessage = $"Smart Import failed: cannot save pending task. {persistError}";
+                return;
+            }
 
             var automated = AtasChartAutomation.TryApplyTimeFrameAndDateRange(
                 ChartInfo,
@@ -3038,8 +3055,17 @@ public class ReplayTradeJournalIndicator : Indicator
         }
         catch (Exception ex)
         {
-            _pendingSmartImport = null;
-            _lastMessage = $"Smart Import failed: {ex.Message}";
+            var pending = _pendingSmartImport;
+            if (pending is null)
+            {
+                _lastMessage = $"Smart Import failed: {ex.Message}";
+                return;
+            }
+
+            pending.MinimumCalculationGeneration = _calculationGeneration;
+            pending.AllowCurrentContextAfterUtc = DateTime.MinValue;
+            _lastMessage = $"Smart auto switch failed: {RootExceptionMessage(ex)} | Pending task retained";
+            TryCompletePendingSmartImport();
         }
     }
 
@@ -3055,15 +3081,11 @@ public class ReplayTradeJournalIndicator : Indicator
             pending.MinimumCalculationGeneration = _calculationGeneration;
             pending.AllowCurrentContextAfterUtc = DateTime.MinValue;
             _lastMessage = $"Smart auto switch failed: {RootExceptionMessage(error)} | Switch {pending.Plan.TimeFrame} {pending.Plan.LoadStartDate:yyyy-MM-dd}..{pending.Plan.LoadEndDate:yyyy-MM-dd}";
+            TryCompletePendingSmartImport();
             return;
         }
 
-        _pendingSmartImport = null;
-        ReplaceTradesFromImport(
-            pending.Trades,
-            pending.Plan.Instrument,
-            pending.Plan.TimeFrame,
-            $"Smart imported {Path.GetFileName(pending.Path)}");
+        TryCompletePendingSmartImport();
     }
 
     private static string RootExceptionMessage(Exception error)
@@ -3085,12 +3107,137 @@ public class ReplayTradeJournalIndicator : Indicator
             return;
         }
 
+        CompletePendingSmartImport(pending);
+    }
+
+    private void CompletePendingSmartImport(PendingSmartImport pending)
+    {
+        bool claimed;
+        try
+        {
+            claimed = TryClaimPendingSmartImport(pending.Id);
+        }
+        catch (Exception ex)
+        {
+            _lastMessage = $"Smart Import pending: cannot claim task. {RootExceptionMessage(ex)}";
+            return;
+        }
+
+        if (!claimed)
+        {
+            if (string.Equals(_pendingSmartImport?.Id, pending.Id, StringComparison.Ordinal))
+                _pendingSmartImport = null;
+
+            return;
+        }
+
+        if (ReplaceTradesFromImport(
+                pending.Trades,
+                pending.Plan.Instrument,
+                pending.Plan.TimeFrame,
+                $"Smart imported {Path.GetFileName(pending.Path)}"))
+        {
+            if (string.Equals(_pendingSmartImport?.Id, pending.Id, StringComparison.Ordinal))
+                _pendingSmartImport = null;
+
+            return;
+        }
+
+        pending.MinimumCalculationGeneration = _calculationGeneration + 1;
+        pending.AllowCurrentContextAfterUtc = DateTime.UtcNow.AddSeconds(15);
+        _pendingSmartImport = pending;
+        if (!PersistPendingSmartImport(pending, out var persistError))
+            _lastMessage = $"{_lastMessage} Pending retry could not be saved: {persistError}";
+    }
+
+    private void TryRestorePendingSmartImport()
+    {
+        if (_pendingSmartImportRestoreAttempted)
+            return;
+
+        _pendingSmartImportRestoreAttempted = true;
+        ReplayTradeSmartImportRequest? request;
+        try
+        {
+            lock (StoreSync)
+            {
+                var store = new ReplayTradeSmartImportStore(SmartImportPendingPath());
+                request = store.Load();
+                if (request is not null &&
+                    (request.CreatedAtUtc == default || request.CreatedAtUtc < DateTime.UtcNow.AddDays(-1)))
+                {
+                    store.Delete();
+                    request = null;
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            _lastMessage = $"Smart Import restore failed: {RootExceptionMessage(ex)}";
+            return;
+        }
+
+        if (request is null ||
+            string.IsNullOrWhiteSpace(request.Id) ||
+            request.Trades.Count == 0 ||
+            !string.Equals(InstrumentKey(), request.Plan.Instrument, StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        _pendingSmartImport = new PendingSmartImport
+        {
+            Request = request,
+            MinimumCalculationGeneration = _calculationGeneration,
+            AllowCurrentContextAfterUtc = DateTime.MinValue,
+            AutomationCompleted = true
+        };
+        _lastMessage = $"Smart Import restored | waiting for {request.Plan.TimeFrame} {request.Plan.LoadStartDate:yyyy-MM-dd}..{request.Plan.LoadEndDate:yyyy-MM-dd}";
+    }
+
+    private bool PersistPendingSmartImport(PendingSmartImport pending, out string error)
+    {
+        try
+        {
+            lock (StoreSync)
+                new ReplayTradeSmartImportStore(SmartImportPendingPath()).Save(pending.Request);
+
+            error = string.Empty;
+            return true;
+        }
+        catch (Exception ex)
+        {
+            error = RootExceptionMessage(ex);
+            return false;
+        }
+    }
+
+    private bool TryClaimPendingSmartImport(string pendingId)
+    {
+        lock (StoreSync)
+        {
+            var store = new ReplayTradeSmartImportStore(SmartImportPendingPath());
+            var request = store.Load();
+            if (request is null || !string.Equals(request.Id, pendingId, StringComparison.Ordinal))
+                return false;
+
+            store.Delete();
+            return true;
+        }
+    }
+
+    private void CancelPendingSmartImport()
+    {
         _pendingSmartImport = null;
-        ReplaceTradesFromImport(
-            pending.Trades,
-            pending.Plan.Instrument,
-            pending.Plan.TimeFrame,
-            $"Smart imported {Path.GetFileName(pending.Path)}");
+        try
+        {
+            lock (StoreSync)
+                new ReplayTradeSmartImportStore(SmartImportPendingPath()).Delete();
+        }
+        catch
+        {
+            // Cancellation is best-effort; a stale task expires after one day.
+        }
     }
 
     private bool SmartImportChartIsReady(ReplayTradeSmartImportPlan plan)
@@ -3144,7 +3291,6 @@ public class ReplayTradeJournalIndicator : Indicator
 
         _pendingLimit = null;
         _pendingManualTarget = null;
-        _pendingSmartImport = null;
         _selectedTradeId = null;
         _lastMessage = backupPath is null
             ? $"{successPrefix}: {importedTrades.Count} trades"
@@ -4090,6 +4236,11 @@ public class ReplayTradeJournalIndicator : Indicator
     private string TagCatalogPath()
     {
         return Path.Combine(Path.GetDirectoryName(StorePath())!, "tag-catalog.json");
+    }
+
+    private string SmartImportPendingPath()
+    {
+        return Path.Combine(Path.GetDirectoryName(StorePath())!, "smart-import-pending.json");
     }
 
     private string ExportPath()
