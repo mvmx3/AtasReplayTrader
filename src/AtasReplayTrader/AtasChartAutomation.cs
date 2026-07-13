@@ -13,6 +13,7 @@ internal static class AtasChartAutomation
         string targetTimeFrame,
         DateTime startDate,
         DateTime endDate,
+        Action<Exception?> completion,
         out string message)
     {
         try
@@ -67,16 +68,39 @@ internal static class AtasChartAutomation
                 return false;
             }
 
-            if (applyMethod.Invoke(chartCore, new[] { requested }) is Task task)
+            var completionSource = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            void ApplyOnChartThread()
             {
-                _ = task.ContinueWith(
-                    completed => _ = completed.Exception,
-                    CancellationToken.None,
-                    TaskContinuationOptions.OnlyOnFaulted,
-                    TaskScheduler.Default);
+                try
+                {
+                    if (applyMethod.Invoke(chartCore, new[] { requested }) is Task task)
+                        CompleteFromTask(task, completionSource);
+                    else
+                        completionSource.TrySetResult();
+                }
+                catch (TargetInvocationException ex)
+                {
+                    completionSource.TrySetException(ex.InnerException ?? ex);
+                }
+                catch (Exception ex)
+                {
+                    completionSource.TrySetException(ex);
+                }
             }
 
-            message = $"ATAS loading {targetTimeFrame} {startDate:yyyy-MM-dd}..{endDate:yyyy-MM-dd}";
+            var guiMethod = chartCore.GetType().GetMethod(
+                "ParentGuiAsync",
+                InstanceFlags,
+                binder: null,
+                types: new[] { typeof(Action) },
+                modifiers: null);
+            if (guiMethod is not null)
+                guiMethod.Invoke(chartCore, new object[] { (Action)ApplyOnChartThread });
+            else
+                ApplyOnChartThread();
+
+            ObserveCompletion(completionSource.Task, completion);
+            message = $"ATAS queued {targetTimeFrame} {startDate:yyyy-MM-dd}..{endDate:yyyy-MM-dd}";
             return true;
         }
         catch (TargetInvocationException ex)
@@ -88,6 +112,32 @@ internal static class AtasChartAutomation
         {
             message = $"ATAS automation failed: {ex.Message}";
             return false;
+        }
+    }
+
+    private static async void CompleteFromTask(Task task, TaskCompletionSource completionSource)
+    {
+        try
+        {
+            await task.ConfigureAwait(false);
+            completionSource.TrySetResult();
+        }
+        catch (Exception ex)
+        {
+            completionSource.TrySetException(ex);
+        }
+    }
+
+    private static async void ObserveCompletion(Task task, Action<Exception?> completion)
+    {
+        try
+        {
+            await task.ConfigureAwait(false);
+            completion(null);
+        }
+        catch (Exception ex)
+        {
+            completion(ex);
         }
     }
 

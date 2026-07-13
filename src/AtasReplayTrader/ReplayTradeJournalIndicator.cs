@@ -45,11 +45,13 @@ public class ReplayTradeJournalIndicator : Indicator
 
     private sealed class PendingSmartImport
     {
+        public string Id { get; init; } = string.Empty;
         public string Path { get; init; } = string.Empty;
         public List<ReplayTrade> Trades { get; init; } = new();
         public ReplayTradeSmartImportPlan Plan { get; init; } = new();
         public int MinimumCalculationGeneration { get; set; }
         public DateTime AllowCurrentContextAfterUtc { get; set; }
+        public bool AutomationCompleted { get; set; }
     }
 
     private sealed class TagSelectionItem
@@ -3000,8 +3002,10 @@ public class ReplayTradeJournalIndicator : Indicator
                 return;
             }
 
+            var pendingId = Guid.NewGuid().ToString("N");
             _pendingSmartImport = new PendingSmartImport
             {
+                Id = pendingId,
                 Path = importPath,
                 Trades = importedTrades,
                 Plan = plan,
@@ -3014,6 +3018,7 @@ public class ReplayTradeJournalIndicator : Indicator
                 plan.TimeFrame,
                 plan.LoadStartDate,
                 plan.LoadEndDate,
+                error => HandleSmartImportAutomationCompletion(pendingId, error),
                 out var automationMessage);
             if (!automated && _pendingSmartImport is not null)
             {
@@ -3024,6 +3029,9 @@ public class ReplayTradeJournalIndicator : Indicator
                     return;
             }
 
+            if (_pendingSmartImport is null || _pendingSmartImport.AutomationCompleted)
+                return;
+
             _lastMessage = automated
                 ? $"Smart Import pending | {automationMessage}"
                 : $"Smart pending: switch {plan.TimeFrame}, load {plan.LoadStartDate:yyyy-MM-dd}..{plan.LoadEndDate:yyyy-MM-dd}. {automationMessage}";
@@ -3033,6 +3041,37 @@ public class ReplayTradeJournalIndicator : Indicator
             _pendingSmartImport = null;
             _lastMessage = $"Smart Import failed: {ex.Message}";
         }
+    }
+
+    private void HandleSmartImportAutomationCompletion(string pendingId, Exception? error)
+    {
+        var pending = _pendingSmartImport;
+        if (pending is null || !string.Equals(pending.Id, pendingId, StringComparison.Ordinal))
+            return;
+
+        pending.AutomationCompleted = true;
+        if (error is not null)
+        {
+            pending.MinimumCalculationGeneration = _calculationGeneration;
+            pending.AllowCurrentContextAfterUtc = DateTime.MinValue;
+            _lastMessage = $"Smart auto switch failed: {RootExceptionMessage(error)} | Switch {pending.Plan.TimeFrame} {pending.Plan.LoadStartDate:yyyy-MM-dd}..{pending.Plan.LoadEndDate:yyyy-MM-dd}";
+            return;
+        }
+
+        _pendingSmartImport = null;
+        ReplaceTradesFromImport(
+            pending.Trades,
+            pending.Plan.Instrument,
+            pending.Plan.TimeFrame,
+            $"Smart imported {Path.GetFileName(pending.Path)}");
+    }
+
+    private static string RootExceptionMessage(Exception error)
+    {
+        while (error.InnerException is not null)
+            error = error.InnerException;
+
+        return error.Message;
     }
 
     private void TryCompletePendingSmartImport()
