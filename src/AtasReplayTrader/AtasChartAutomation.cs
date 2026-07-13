@@ -52,9 +52,10 @@ internal static class AtasChartAutomation
             SetEnumPropertyValue(requested, "CustomDateSetting", "DaysPeriod");
             SetPropertyValue(requested, "CustomStartDate", startDate.Date);
             SetPropertyValue(requested, "CustomEndDate", endDate.Date);
+            SetPropertyValue(requested, "EndDateFromMenu", endDate.Date);
             SetNullablePropertyValue(requested, "LoadCustomDaysCount", false);
             SetNullablePropertyValue(requested, "LoadCustomEndDate", true);
-            SetPropertyValue(requested, "IgnoreAutoSetDate", true);
+            SetPropertyValue(requested, "IgnoreAutoSetDate", false);
 
             var applyMethod = chartCore.GetType().GetMethod(
                 "TimeFrameApplyParameters",
